@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Optional
 
 try:
@@ -19,10 +20,10 @@ try:
         QGroupBox, QHBoxLayout, QHeaderView, QLabel,
         QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
         QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QStyle,
-        QStyle, QStyledItemDelegate, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+        QStyle, QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
-    from PySide2.QtCore import QPoint, Qt, QTimer
-    from PySide2.QtGui import QColor, QFont, QFontMetrics, QIcon
+    from PySide2.QtCore import QByteArray, QPoint, QRectF, QSize, Qt, QThread, QTimer, Signal
+    from PySide2.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
 except ImportError:
     from PySide6.QtWidgets import (
         QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog,
@@ -30,10 +31,18 @@ except ImportError:
         QGroupBox, QHBoxLayout, QHeaderView, QLabel,
         QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
         QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QStyle,
-        QStyle, QStyledItemDelegate, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+        QStyle, QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
-    from PySide6.QtCore import QPoint, Qt, QTimer
-    from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon
+    from PySide6.QtCore import QByteArray, QPoint, QRectF, QSize, Qt, QThread, QTimer, Signal
+    from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
+
+try:
+    try:
+        from PySide2.QtSvg import QSvgRenderer
+    except ImportError:
+        from PySide6.QtSvg import QSvgRenderer
+except ImportError:
+    QSvgRenderer = None          # no icons, everything else works
 
 try:
     from maya.app.general.mayaMixin import MayaQWidgetDockableMixin as _DockMixin
@@ -75,6 +84,13 @@ def _frames_in(folder: str) -> list[str]:
         return []
 
 
+def _movie_frame_names(meta: dict) -> list[str]:
+    """Stand-in frame names for a movie-only blast, so the version list can
+    count them and show their range like it does for real frames."""
+    start, end = meta.get("frame_range", [0, -1])
+    return [f"{meta.get('_component', 'movie')}.{n:04d}.jpg" for n in range(start, end + 1)]
+
+
 # Version-list item data
 _ROLE_PLAY  = Qt.UserRole + 10     # folder with the frames (Play in RV)
 _ROLE_OPEN  = Qt.UserRole + 11     # folder for Open file location
@@ -90,54 +106,60 @@ _COL_RESOLUTION = 5
 _COL_NOTES      = 6
 
 # ── Palette ────────────────────────────────────────────────────────────────────
-_C_SECTION = "#808080"
-_C_LABEL   = "#808080"
-_C_VALUE   = "#d0d0d0"
-_C_DIM     = "#808080"
+_C_PANEL   = "#2b2b2b"        # window background
+_C_EDGE    = "#383838"        # divider lines
+_C_SECTION = "#a8a8a8"
+_C_LABEL   = "#a8a8a8"
+_C_VALUE   = "#eeeeee"
+_C_DIM     = "#9b9b9b"        # nothing in the UI is darker than this
 _C_GREEN   = "#60a878"
 _C_RED     = "#e07070"
 
 # Context breadcrumb (matches the other FX tools' top readout)
-_C_CRUMB_BG     = "#2e2e2e"
-_C_CRUMB_BORDER = "rgba(255,255,255,0.08)"
-_C_CRUMB_LABEL  = "#8a8a8a"
-_C_CRUMB_VALUE  = "#eaeaea"
+_C_CRUMB_BG     = "transparent"
+_C_CRUMB_BORDER = _C_EDGE
+_C_CRUMB_LABEL  = "#a8a8a8"
+_C_CRUMB_VALUE  = "#f0f0f0"
 _C_CRUMB_ACCENT = "#6fb3e0"   # Version -- called out the same way the other tools do
-_C_CRUMB_SEP    = "#5a5a5a"
+_C_CRUMB_SEP    = "#8f8f8f"
 
 # ── Styles ─────────────────────────────────────────────────────────────────────
 _S_REFRESH = """
     QPushButton {
-        background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 4px; padding: 5px 12px; font-size: 12px; color: #808080;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #b4b4b4;
     }
-    QPushButton:hover  { background: rgba(255,255,255,0.10); color: #a0a0a0; }
-    QPushButton:pressed{ background: rgba(255,255,255,0.04); }
+    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #ffffff; }
+    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #ffffff; }
+    QPushButton:disabled { color: #8f8f8f; }
 """
 # Refresh scene button, colored by how the last refresh went
 _S_REFRESH_OK = """
     QPushButton {
-        background: rgba(96,168,120,0.18); border: 1px solid rgba(96,168,120,0.45);
-        border-radius: 4px; padding: 5px 12px; font-size: 12px; color: #a8d8b8;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #a8d8b8;
     }
-    QPushButton:hover  { background: rgba(96,168,120,0.28); color: #c0e8cc; }
-    QPushButton:pressed{ background: rgba(96,168,120,0.12); }
+    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #c0e8cc; }
+    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #c0e8cc; }
+    QPushButton:disabled { color: #8f8f8f; }
 """
 _S_REFRESH_WARN = """
     QPushButton {
-        background: rgba(200,170,60,0.18); border: 1px solid rgba(200,170,60,0.45);
-        border-radius: 4px; padding: 5px 12px; font-size: 12px; color: #e0d090;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #e0d090;
     }
-    QPushButton:hover  { background: rgba(200,170,60,0.28); color: #f0e0a8; }
-    QPushButton:pressed{ background: rgba(200,170,60,0.12); }
+    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #f0e0a8; }
+    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #f0e0a8; }
+    QPushButton:disabled { color: #8f8f8f; }
 """
 _S_REFRESH_ERROR = """
     QPushButton {
-        background: rgba(224,112,112,0.18); border: 1px solid rgba(224,112,112,0.45);
-        border-radius: 4px; padding: 5px 12px; font-size: 12px; color: #f0a0a0;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #f0a0a0;
     }
-    QPushButton:hover  { background: rgba(224,112,112,0.28); color: #ffb8b8; }
-    QPushButton:pressed{ background: rgba(224,112,112,0.12); }
+    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #ffb8b8; }
+    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #ffb8b8; }
+    QPushButton:disabled { color: #8f8f8f; }
 """
 _S_ERROR = """
     QLabel {
@@ -157,10 +179,10 @@ _S_HERO_STOP = """
 # Manual tab: Simple / Advanced toggle and the project box
 _S_MODE_BTN = """
     QPushButton {
-        background: transparent; color: #8a8a8a; border: 1px solid #5a5a5a;
+        background: transparent; color: #b4b4b4; border: 1px solid #5a5a5a;
         padding: 3px 12px; font-size: 11px;
     }
-    QPushButton:checked { background: #5a5a5a; color: #eaeaea; }
+    QPushButton:checked { background: #5a5a5a; color: #ffffff; }
 """
 _S_PROJECT_OK = """
     QFrame#fxBlastProject { border: 1px solid rgba(255,255,255,0.12); border-radius: 3px;
@@ -227,9 +249,9 @@ _S_TWIRL = """
         text-align: left; padding: 3px 8px;
         background: rgba(255,255,255,0.03);
         border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 3px; font-size: 12px; color: #808080;
+        border-radius: 3px; font-size: 12px; color: #b4b4b4;
     }
-    QPushButton:hover { background: rgba(255,255,255,0.06); color: #a0a0a0; }
+    QPushButton:hover { background: rgba(255,255,255,0.06); color: #ffffff; }
 """
 _S_NOTE_EDIT = f"""
     QLineEdit {{
@@ -242,42 +264,43 @@ _S_NOTE_EDIT = f"""
 _S_SMALL_BTN = "font-size: 11px; padding: 3px 8px;"
 # Mode tabs under the breadcrumb: Simple / Advanced / Manual
 _S_TABS = """
-    QFrame#fxBlastTabs { background: #3c3c3c; border-bottom: 1px solid #2a2a2a; }
-    QTabBar { background: transparent; }
-    QTabBar::tab {
-        background: transparent; color: #8a8a8a; font-size: 12px;
-        padding: 7px 0; min-width: 60px; border: none;
-        border-bottom: 2px solid transparent;
+    QFrame#fxBlastTabs { background: transparent; border-bottom: 1px solid #383838; }
+    QToolButton {
+        background: transparent; border: none; border-bottom: 2px solid transparent;
+        color: #b4b4b4; font-size: 11px; padding: 8px 0;
     }
-    QTabBar::tab:selected { color: #eaeaea; background: #444444; border-bottom-color: #6fb3e0; }
-    QTabBar::tab:hover:!selected { color: #b8b8b8; }
-    QTabBar::tab:disabled { color: #5a5a5a; }
+    QToolButton:hover   { color: #ffffff; }
+    QToolButton:checked { color: #ffffff; border-bottom: 2px solid #b0b0b0; }
 """
 # Simple tab: the one big Playblast button
 _S_HERO = """
     QPushButton#fxBlastHero {
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b7fa3, stop:1 #3d6a8a);
-        border: 1px solid #5a93ba; border-radius: 5px; min-height: 52px;
+        background: #4d4d4d; border: 1px solid #8a8a8a; border-radius: 8px; min-height: 52px;
     }
-    QPushButton#fxBlastHero:hover {
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5389ae, stop:1 #437294);
-    }
-    QPushButton#fxBlastHero:pressed  { background: #36607d; }
+    QPushButton#fxBlastHero:hover    { background: #5a5a5a; border-color: #b0b0b0; }
+    QPushButton#fxBlastHero:pressed  { background: #666666; }
     QPushButton#fxBlastHero:disabled { background: #333333; border-color: #444444; }
-    QLabel#fxBlastHeroTitle { color: #eaf4fb; font-size: 16px; font-weight: 600; background: transparent; }
-    QLabel#fxBlastHeroSub   { color: #b6d3e6; font-size: 11px; background: transparent; }
-    QLabel#fxBlastHeroTitle:disabled { color: #666666; }
-    QLabel#fxBlastHeroSub:disabled   { color: #555555; }
+    QLabel#fxBlastHeroTitle { color: #ffffff; font-size: 16px; font-weight: 600; background: transparent; }
+    QLabel#fxBlastHeroSub   { color: #d8d8d8; font-size: 11px; background: transparent; }
+    QLabel#fxBlastHeroTitle:disabled { color: #8f8f8f; }
+    QLabel#fxBlastHeroSub:disabled   { color: #8f8f8f; }
 """
 _S_SUB_LBL   = f"font-size: 11px; color: {_C_DIM}; margin-left: 20px;"
 _S_DOCK_BTN  = """
     QPushButton {
-        background: rgba(255,255,255,0.05); color: #808080;
-        border: 1px solid rgba(255,255,255,0.14); border-radius: 3px;
-        padding: 2px 8px; font-size: 11px;
+        background: transparent; border: 1px solid transparent;
+        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #b4b4b4;
     }
-    QPushButton:hover { background: rgba(255,255,255,0.10); color: #a0a0a0; }
-    QPushButton:pressed { background: rgba(255,255,255,0.03); }
+    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #ffffff; }
+    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #ffffff; }
+    QPushButton:disabled { color: #8f8f8f; }
+"""
+
+_S_ROOT = f"""
+    QWidget#fxBlast {{ background: {_C_PANEL}; }}
+    QScrollArea {{ background: transparent; border: none; }}
+    QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QToolTip {{ background: #444444; color: #eeeeee; border: none; padding: 4px 8px; }}
 """
 
 _COLOR_CURRENT = QColor("#334d33")
@@ -285,6 +308,93 @@ _COLOR_CHILD   = QColor("#1a2a3a")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
+
+_TAB_ICONS = {
+    "Simple":   '<path d="M8 5v14l11-7z"/>',
+    "Advanced": '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/>'
+                '<circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/>'
+                '<circle cx="17" cy="17" r="2"/>',
+    "Off Pipe": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+                '<path d="M4 4l16 16"/>',
+}
+
+
+def _svg_pixmap(inner: str, color: str, size: int, ratio: int = 2):
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+           'stroke="%s" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'
+           '%s</svg>' % (color, inner))
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    pm = QPixmap(int(size * ratio), int(size * ratio))
+    pm.fill(Qt.transparent)
+    pm.setDevicePixelRatio(ratio)
+    painter = QPainter(pm)
+    renderer.render(painter, QRectF(0, 0, size, size))
+    painter.end()
+    return pm
+
+
+def _line_icon(name: str, size: int = 18) -> QIcon:
+    """Line icon: muted when off, white when the button is checked. Empty
+    icon when Qt's SVG module is missing -- the text still shows."""
+    icon = QIcon()
+    inner = _TAB_ICONS.get(name)
+    if QSvgRenderer is None or inner is None:
+        return icon
+    try:
+        icon.addPixmap(_svg_pixmap(inner, "#b4b4b4", size), QIcon.Normal, QIcon.Off)
+        icon.addPixmap(_svg_pixmap(inner, "#ffffff", size), QIcon.Normal, QIcon.On)
+    except Exception:
+        return QIcon()
+    return icon
+
+
+class _TabBar(QWidget):
+    """Icon-over-text tabs with a selected underline. Same small API as the
+    QTabBar it replaces: addTab, setTabToolTip, currentIndex, setCurrentIndex,
+    currentChanged."""
+
+    currentChanged = Signal(int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._lay = QHBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(0)
+        self._buttons: list = []
+        self._current = -1
+
+    def addTab(self, text: str) -> int:
+        btn = QToolButton()
+        btn.setText(text)
+        btn.setIcon(_line_icon(text))
+        btn.setIconSize(QSize(18, 18))
+        btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        btn.setCheckable(True)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.TabFocus)
+        btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        index = len(self._buttons)
+        btn.clicked.connect(lambda checked=False, i=index: self.setCurrentIndex(i))
+        self._lay.addWidget(btn, 1)
+        self._buttons.append(btn)
+        if self._current < 0:
+            self.setCurrentIndex(0)
+        return index
+
+    def setTabToolTip(self, index: int, tip: str) -> None:
+        self._buttons[index].setToolTip(tip)
+
+    def currentIndex(self) -> int:
+        return self._current
+
+    def setCurrentIndex(self, index: int) -> None:
+        changed = index != self._current
+        self._current = index
+        for i, btn in enumerate(self._buttons):
+            btn.setChecked(i == index)         # a click on the open tab must not un-check it
+        if changed:
+            self.currentChanged.emit(index)
+
 
 def _maya_main_window() -> Optional[QWidget]:
     try:
@@ -328,6 +438,11 @@ def _section_header(text: str) -> QLabel:
 def _hline() -> QFrame:
     f = QFrame(); f.setFrameShape(QFrame.HLine)
     f.setStyleSheet("color: rgba(255,255,255,0.07);"); return f
+
+
+def _edge_line() -> QFrame:
+    f = QFrame(); f.setFixedHeight(1)
+    f.setStyleSheet(f"background:{_C_EDGE}; border:none;"); return f
 
 
 def _chk(label: str, checked: bool = False, tooltip: str = "") -> QCheckBox:
@@ -410,6 +525,25 @@ class _ResolutionDialog(QDialog):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# First-launch loading
+# ══════════════════════════════════════════════════════════════════════════════
+
+_active_loaders: list = []      # keeps a running thread alive if the window closes first
+
+
+class _PathsLoader(QThread):
+    """Asks the pipeline for its path templates (rez, several seconds the
+    first time) without freezing Maya. No Maya calls in here."""
+
+    def run(self) -> None:
+        try:
+            from .layout import warm_pipeline_cache
+            warm_pipeline_cache()
+        except Exception:
+            pass                # get_layout() reports the real error on refresh
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Main window
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -473,9 +607,65 @@ class PlayblastTool(*_TOOL_BASES):
         self._rg_update_pending:        bool                     = False
         self._lb:                       Optional[dict]           = None
 
+        self._loading_ov:               Optional[QLabel]         = None
+        self._loading_timer:            Optional[QTimer]         = None
+
         self._setup_window()
         self._build_ui()
+        self._start_first_refresh()
+
+    # ── First launch ──────────────────────────────────────────────────────────
+
+    def _start_first_refresh(self) -> None:
+        """Read the scene now, or -- when the pipeline paths need rez -- show
+        a loading screen and read them in a thread first."""
+        from .maya_bridge import pipeline_paths_cold
+        if not pipeline_paths_cold():
+            self._refresh_scene()
+            return
+        ov = QLabel(self)
+        ov.setAlignment(Qt.AlignCenter)
+        ov.setStyleSheet(f"background-color:{_C_PANEL}; color:{_C_VALUE}; font-size:13px;")
+        ov.setGeometry(self.rect())
+        ov.raise_()
+        ov.show()
+        self._loading_ov = ov
+        self._loading_dots = 0
+        self._tick_loading()
+        self._loading_timer = QTimer(self)
+        self._loading_timer.timeout.connect(self._tick_loading)
+        self._loading_timer.start(400)
+
+        loader = _PathsLoader()
+        _active_loaders.append(loader)
+        loader.finished.connect(lambda l=loader: _active_loaders.remove(l))
+        loader.finished.connect(self._finish_first_refresh)
+        loader.start()
+
+    def _tick_loading(self) -> None:
+        if self._loading_ov is None:
+            return
+        self._loading_dots = (self._loading_dots + 1) % 4
+        self._loading_ov.setText(
+            "Loading pipeline paths" + "." * self._loading_dots
+            + f"<br><span style='font-size:11px; color:{_C_DIM};'>"
+              "This takes a few seconds the first time.</span>")
+
+    def _finish_first_refresh(self) -> None:
+        if self._loading_timer is not None:
+            self._loading_timer.stop()
+            self._loading_timer = None
+        if self._loading_ov is not None:
+            self._loading_ov.hide()
+            self._loading_ov.deleteLater()
+            self._loading_ov = None
         self._refresh_scene()
+        self.fit_initial_size()         # breadcrumb and banner can change the size
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._loading_ov is not None:
+            self._loading_ov.setGeometry(self.rect())
 
     def closeEvent(self, event):
         self._end_burn_preview()
@@ -492,6 +682,8 @@ class PlayblastTool(*_TOOL_BASES):
         self.setWindowTitle(f"fxBlast {__version__}")
         self.setObjectName("fxBlast")   # workspace control = "fxBlastWorkspaceControl"
         self.setMinimumWidth(460)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(_S_ROOT)
         self._apply_window_icon()
 
     def _apply_window_icon(self) -> None:
@@ -514,21 +706,19 @@ class PlayblastTool(*_TOOL_BASES):
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setSpacing(0)
-        outer.setContentsMargins(0, 0, 0, 10)
+        outer.setContentsMargins(0, 0, 0, 4)
 
         # Context breadcrumb sits above the scroll area, like the other FX
         # tools' top readout -- it stays visible no matter what's scrolled.
+        outer.addWidget(self._build_header())
         outer.addWidget(self._build_context_bar())
         outer.addWidget(self._build_tab_bar())
 
-        # Refresh sits outside the scroll area, so it is in the same place on
-        # every tab (a scroll bar or the error banner can't move it).
-        refresh_row = QHBoxLayout()
-        refresh_row.setContentsMargins(12, 10, 12, 0)
+        # Refresh sits in the footer, outside the scroll area, so it is in the
+        # same place on every tab (a scroll bar or the error banner can't
+        # move it).
         self._refresh_btn = QPushButton("Refresh scene")
         self._refresh_btn.setStyleSheet(_S_REFRESH)
-        refresh_row.addWidget(self._refresh_btn)
-        outer.addLayout(refresh_row)
 
         # Sections live in a scroll area so opening a panel (e.g. render
         # layers) never squashes the rest - the window scrolls instead.
@@ -587,25 +777,47 @@ class PlayblastTool(*_TOOL_BASES):
         root.addWidget(self._versions_section)
         root.addStretch()
 
-        footer = QHBoxLayout(); footer.setSpacing(6)
-        footer.setContentsMargins(12, 0, 12, 0)
-        self._undock_btn = QPushButton("⊣  Undock")
-        self._undock_btn.setStyleSheet(_S_DOCK_BTN)
-        self._undock_btn.setMaximumWidth(70)
-        self._undock_btn.clicked.connect(self._undock)
-        footer.addWidget(self._undock_btn)
+        outer.addWidget(_edge_line())
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(16, 8, 16, 8); status_row.setSpacing(6)
+        self._status_dot = QLabel("\u25cf")
+        self._status_dot.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
+        status_row.addWidget(self._status_dot)
         self._status_lbl = QLabel()
         self._status_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
-        footer.addWidget(self._status_lbl)
-        footer.addStretch()
-        self._dock_btn = QPushButton("⊢  Dock right")
+        self._status_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        status_row.addWidget(self._status_lbl, 1)
+        outer.addLayout(status_row)
+        outer.addWidget(_edge_line())
+
+        footer = QHBoxLayout(); footer.setSpacing(0)
+        footer.setContentsMargins(10, 6, 10, 0)
+        self._undock_btn = QPushButton("Undock")
+        self._undock_btn.setStyleSheet(_S_DOCK_BTN)
+        self._undock_btn.clicked.connect(self._undock)
+        self._dock_btn = QPushButton("Dock right")
         self._dock_btn.setStyleSheet(_S_DOCK_BTN)
-        self._dock_btn.setMaximumWidth(84)
         self._dock_btn.clicked.connect(self._dock_to_right)
-        footer.addWidget(self._dock_btn)
+        for b in (self._refresh_btn, self._undock_btn, self._dock_btn):
+            footer.addWidget(b, 1)
         outer.addLayout(footer)
 
         self._apply_tab_mode()
+
+    def _build_header(self) -> QWidget:
+        """Title in the middle, version on the right."""
+        from . import __version__
+        holder = QWidget()
+        lay = QGridLayout(holder)
+        lay.setContentsMargins(16, 12, 16, 6)
+        title = QLabel("fxBlast")
+        title.setStyleSheet("font-size:15px; font-weight:600; color:#ffffff;")
+        version = QLabel(__version__)
+        version.setStyleSheet(f"font-size:12px; color:{_C_DIM};")
+        lay.addWidget(title, 0, 1, Qt.AlignCenter)
+        lay.addWidget(version, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
+        lay.setColumnStretch(0, 1); lay.setColumnStretch(2, 1)
+        return holder
 
     # ── Scene ─────────────────────────────────────────────────────────────────
 
@@ -618,9 +830,7 @@ class PlayblastTool(*_TOOL_BASES):
         frame.setStyleSheet(_S_TABS)
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(0, 0, 0, 0)
-        self._tab_bar = QTabBar()
-        self._tab_bar.setExpanding(True)
-        self._tab_bar.setDrawBase(False)
+        self._tab_bar = _TabBar()
         for name in ("Simple", "Advanced", "Off Pipe"):
             self._tab_bar.addTab(name)
         self._tab_bar.setTabToolTip(
@@ -850,14 +1060,16 @@ class PlayblastTool(*_TOOL_BASES):
                                if text.startswith("Blasting") else text)
         self._status_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
         self._status_lbl.setText(text)
+        self._set_status_dot(_C_DIM)
         QApplication.processEvents()
 
     def _build_context_bar(self) -> QWidget:
         """Show / Season / Type / Asset / Task / Scene / Version, as one
         breadcrumb line matching the other FX tools' top readout."""
         frame = QFrame()
+        frame.setObjectName("fxBlastCrumb")
         frame.setStyleSheet(
-            f"QFrame {{ background:{_C_CRUMB_BG}; "
+            f"QFrame#fxBlastCrumb {{ background:{_C_CRUMB_BG}; "
             f"border:none; border-bottom:1px solid {_C_CRUMB_BORDER}; }}"
         )
         layout = QVBoxLayout(frame)
@@ -865,6 +1077,7 @@ class PlayblastTool(*_TOOL_BASES):
         self._context_lbl = QLabel()
         self._context_lbl.setTextFormat(Qt.RichText)
         self._context_lbl.setWordWrap(False)     # one line; the window widens to fit
+        self._context_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._context_lbl)
         self._set_context_bar(None)
         return frame
@@ -951,7 +1164,7 @@ class PlayblastTool(*_TOOL_BASES):
                  f'<b style="color:{_C_CRUMB_ACCENT};">{t.version}</b>'),
             ]
             self._context_lbl.setText(
-                f'<span style="font-size:13px;">{sep.join(parts)}</span>')
+                f'<span style="font-size:12px;">{sep.join(parts)}</span>')
             self._lock_width()
             return
         if t is None:
@@ -972,7 +1185,7 @@ class PlayblastTool(*_TOOL_BASES):
                              f'<b style="color:{_C_CRUMB_ACCENT};">{t.version}</b>')
         parts.append(version_html)
         self._context_lbl.setText(
-            f'<span style="font-size:13px;">{sep.join(parts)}</span>')
+            f'<span style="font-size:12px;">{sep.join(parts)}</span>')
         self._lock_width()
 
     def _build_scene_section(self) -> QWidget:
@@ -1754,8 +1967,13 @@ class PlayblastTool(*_TOOL_BASES):
             for m in metas:
                 ext = FORMAT_EXTENSIONS.get(m.get("format", "jpg"), "jpg")
                 frames_dir = self._layout.frames_dir(m["_component"], ver, ext)
-                rows.append((m, frames_dir, _frames_in(frames_dir),
-                             os.path.dirname(m["_path"])))
+                frames, play = _frames_in(frames_dir), frames_dir
+                movie = m.get("movie")
+                if not frames and movie and os.path.isfile(movie):
+                    # Movie-only blast: its frames were temporary. Count and
+                    # range come from the metadata, Play opens the movie.
+                    frames, play = _movie_frame_names(m), movie
+                rows.append((m, play, frames, os.path.dirname(m["_path"])))
             all_frames = sorted(f for _, _, fr, _ in rows for f in fr)
             note    = next((m.get("note") for m in metas if m.get("note")), "")
             fps_str = self._fps_str(metas[0])
@@ -2054,11 +2272,12 @@ class PlayblastTool(*_TOOL_BASES):
         # One camera: its frames folder (+ movie). Several: the renders folder.
         if len(cams) == 1:
             comp = self._component(cams[0])
-            lines = [self._layout.frames_dir(comp, self._version, ext)]
             if self._movie_format():
                 w, h = self._blast_size(cams[0])
-                lines.append(self._layout.movie_path(comp, self._version,
-                                                     self._movie_codec(), w, h))
+                lines = [self._layout.movie_path(comp, self._version,
+                                                 self._movie_codec(), w, h)]
+            else:
+                lines = [self._layout.frames_dir(comp, self._version, ext)]
         else:
             lines = [self._layout.renders_root]
         self._set_output_paths(lines)
@@ -2119,6 +2338,18 @@ class PlayblastTool(*_TOOL_BASES):
         )
         return reply == QMessageBox.Yes
 
+    def _confirm_overwrite_movies(self, movies: list[str]) -> bool:
+        existing = [m for m in movies if os.path.isfile(m)]
+        if not existing:
+            return True
+        reply = QMessageBox.question(
+            self, "Overwrite existing movie?",
+            "These movies already exist:\n\n" + "\n".join(existing)
+            + "\n\nThey will be overwritten.  Continue?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+
     def _component(self, cam: dict, layer: Optional[str] = None) -> str:
         """<camera>_<descriptor>[_<layer>], camera casing kept."""
         return self._layout.component(_cam_slug(cam["label"]),
@@ -2139,10 +2370,28 @@ class PlayblastTool(*_TOOL_BASES):
     def _blast_one(self, cam: dict, comp: str, s: dict, fps: float,
                    hud_camera_name: Optional[str] = None,
                    panel: Optional[str] = None, offscreen: bool = True) -> str:
-        """One blast through one camera into <version folder>/<slug>/:
-        film gate, anamorphic, burn-in HUD, blast, restore -- then the movie
-        encode when a movie format is picked. Raises _Stopped when the
-        artist stopped it (Esc in Maya, or Stop before the encode)."""
+        """One blast through one camera. Returns what to play: the frames
+        folder, or the movie when a movie format is picked.
+
+        A movie's frames are only the encode's input: they go to a local
+        temporary folder that is deleted afterwards (also when the blast
+        is stopped or fails), so no image folder appears in the pipeline."""
+        scratch = tempfile.mkdtemp(prefix="fxBlast_") if s["movie"] else None
+        try:
+            return self._blast_one_into(cam, comp, s, fps, hud_camera_name,
+                                        panel, offscreen, scratch)
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
+
+    def _blast_one_into(self, cam: dict, comp: str, s: dict, fps: float,
+                        hud_camera_name: Optional[str], panel: Optional[str],
+                        offscreen: bool, scratch: Optional[str]) -> str:
+        """Film gate, anamorphic, burn-in HUD, blast, restore -- then the
+        movie encode when a movie format is picked. Frames go to
+        <version folder>/<slug>/, or to `scratch` for a movie. Raises
+        _Stopped when the artist stopped it (Esc in Maya, or Stop before
+        the encode)."""
         from .maya_bridge import (
             calculate_anamorphic_blast_size, configure_anamorphic,
             disable_film_gate_pan_zoom, execute_playblast,
@@ -2156,15 +2405,20 @@ class PlayblastTool(*_TOOL_BASES):
 
         lay, ver    = self._layout, self._version
         ext         = FORMAT_EXTENSIONS[s["fmt"]]
-        frames_stem = lay.frames_stem(comp, ver, ext)      # path the pipeline gives
         burn_in     = s["use_hud"] and bool(s["burn"])
-        expected    = [lay.frame_file(comp, ver, ext, n)
-                       for n in range(s["start"], s["end"] + 1)]
-        # The artist already agreed to overwrite: clear this range first, so
-        # afterwards every frame on disk is from this blast.
-        for f in expected:
-            if os.path.isfile(f):
-                os.remove(f)
+        if scratch:
+            frames_stem = os.path.join(scratch, "frames")
+            expected    = [f"{frames_stem}.{n:0{lay.padding}d}.{ext}"
+                           for n in range(s["start"], s["end"] + 1)]
+        else:
+            frames_stem = lay.frames_stem(comp, ver, ext)      # path the pipeline gives
+            expected    = [lay.frame_file(comp, ver, ext, n)
+                           for n in range(s["start"], s["end"] + 1)]
+            # The artist already agreed to overwrite: clear this range first, so
+            # afterwards every frame on disk is from this blast.
+            for f in expected:
+                if os.path.isfile(f):
+                    os.remove(f)
 
         anam_snap = gate_snap = hud_snap = None
         try:
@@ -2205,7 +2459,8 @@ class PlayblastTool(*_TOOL_BASES):
         if s["movie"]:
             if self._stop_requested:
                 raise _Stopped("Stop pressed")
-            movie = self._encode_movie(frames_stem, comp, s, fps, cam_w, cam_h)
+            movie = self._encode_movie("frames" if scratch else frames_stem,
+                                       comp, s, fps, cam_w, cam_h, cwd=scratch)
 
         # fxblast.json: how the version list finds and describes this blast
         meta = dict(scene=lay.scene_key, component=comp, version=ver,
@@ -2217,7 +2472,7 @@ class PlayblastTool(*_TOOL_BASES):
             save_meta(lay.meta_path(comp, ver), meta)
         except Exception as exc:
             print(f"[fxBlast] could not write {lay.meta_path(comp, ver)}: {exc}")
-        return folder
+        return movie or folder
 
     def _burn_shot_info(self) -> str:
         t = self._tokens
@@ -2227,7 +2482,7 @@ class PlayblastTool(*_TOOL_BASES):
                                        f"{t.type_or_seq}/{t.asset_or_shot}") if p)
 
     def _encode_movie(self, frames_stem: str, comp: str, s: dict, fps: float,
-                      width: int, height: int) -> str:
+                      width: int, height: int, cwd: Optional[str] = None) -> str:
         from .movie import MovieCancelled, MovieError, build_args, encode
         out = self._layout.movie_path(comp, self._version, s["codec"], width, height)
         self._progress(f"Encoding movie \u2014 {comp}...")
@@ -2240,7 +2495,7 @@ class PlayblastTool(*_TOOL_BASES):
             QApplication.processEvents()          # keeps Stop clickable
             return not self._stop_requested
         try:
-            encode(args, keep_waiting)
+            encode(args, keep_waiting, cwd=cwd)
         except MovieCancelled:
             raise _Stopped("movie encode stopped")
         except MovieError as exc:
@@ -2281,7 +2536,13 @@ class PlayblastTool(*_TOOL_BASES):
 
         # Always check each camera's subfolder for existing frames
         ext = FORMAT_EXTENSIONS[self._sequence_format()]
-        if not self._confirm_overwrite([
+        if self._movie_format():
+            if not self._confirm_overwrite_movies([
+                    self._layout.movie_path(self._component(c), self._version,
+                                            self._movie_codec(), *self._blast_size(c))
+                    for c in cams]):
+                return
+        elif not self._confirm_overwrite([
                 self._layout.frames_dir(self._component(c), self._version, ext)
                 for c in cams]):
             return
@@ -2334,7 +2595,13 @@ class PlayblastTool(*_TOOL_BASES):
                 "camera need a camera checked in the Camera section.")
             return
         ext = FORMAT_EXTENSIONS[self._sequence_format()]
-        if not self._confirm_overwrite([
+        if self._movie_format():
+            if not self._confirm_overwrite_movies([
+                    self._layout.movie_path(self._component(cam, layer), self._version,
+                                            self._movie_codec(), *self._blast_size(cam))
+                    for layer, cam in jobs]):
+                return
+        elif not self._confirm_overwrite([
                 self._layout.frames_dir(self._component(cam, layer), self._version, ext)
                 for layer, cam in jobs]):
             return
@@ -2481,9 +2748,10 @@ class PlayblastTool(*_TOOL_BASES):
         # Frames live in camera subfolders. If we were handed a folder with
         # no images directly inside it, drop into the first subfolder that
         # does have images -- RV crashes when given a directory of directories.
-        folder = self._resolve_sequence_folder(folder)
+        if not os.path.isfile(folder):              # a movie plays as it is
+            folder = self._resolve_sequence_folder(folder)
         if folder is None:
-            self._set_status("No image frames found to play.", error=True)
+            self._set_status("No image frames or movie found to play.", error=True)
             return
 
         try:
@@ -2777,9 +3045,19 @@ class PlayblastTool(*_TOOL_BASES):
         except Exception as exc:
             self._set_status(f"Dock error: {exc}", error=True)
 
+    def _set_status_dot(self, colour: str) -> None:
+        dot = getattr(self, "_status_dot", None)
+        if dot is not None:
+            dot.setStyleSheet(f"font-size:11px; color:{colour};")
+
     def _set_status(self, message: str, error: bool = False) -> None:
         colour = _C_RED if error else _C_GREEN
         self._status_lbl.setStyleSheet(f"font-size:11px; color:{colour};")
         self._status_lbl.setText(message)
+        self._set_status_dot(colour if message else _C_DIM)
         if not error:
-            QTimer.singleShot(7000, lambda: self._status_lbl.setText(""))
+            QTimer.singleShot(7000, self._clear_status)
+
+    def _clear_status(self) -> None:
+        self._status_lbl.setText("")
+        self._set_status_dot(_C_DIM)

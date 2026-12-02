@@ -189,16 +189,30 @@ def mirror_layout(renders_root: str, prefix: str, scene_key: str,
     return OutputLayout(frames, movies, renders_root, scene_key, descriptor, "mirror")
 
 
-def pipeline_layout(scene_key: str, descriptor: str) -> OutputLayout:
-    """Templates from the pipeline library, through rez-env. Cached per
-    launch context (FX_TASK_DIR): the templates only depend on it."""
-    task = os.environ.get("FX_TASK_DIR", "")
+def _pipeline_templates(task: str):
+    """Templates (or the LayoutError) for a launch context; asks rez once."""
     if task not in _pipeline_cache:
         try:
             _pipeline_cache[task] = _run_worker()
         except LayoutError as exc:
             _pipeline_cache[task] = exc      # don't wait for rez again on every refresh
-    t = _pipeline_cache[task]
+    return _pipeline_cache[task]
+
+
+def pipeline_cache_ready() -> bool:
+    """True when pipeline_layout() will answer without waiting for rez."""
+    return os.environ.get("FX_TASK_DIR", "") in _pipeline_cache
+
+
+def warm_pipeline_cache() -> None:
+    """Fill the cache. Slow (rez): safe to call from a thread -- no Maya calls."""
+    _pipeline_templates(os.environ.get("FX_TASK_DIR", ""))
+
+
+def pipeline_layout(scene_key: str, descriptor: str) -> OutputLayout:
+    """Templates from the pipeline library, through rez-env. Cached per
+    launch context (FX_TASK_DIR): the templates only depend on it."""
+    t = _pipeline_templates(os.environ.get("FX_TASK_DIR", ""))
     if isinstance(t, LayoutError):
         raise t
     return OutputLayout(t["frames"], t["movies"], t["renders_root"],

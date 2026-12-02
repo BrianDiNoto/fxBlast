@@ -7,7 +7,7 @@ DCC: Maya
 ## Overview
 
 fxBlast blasts the current Maya camera or render layer to an image
-sequence, encodes a movie next to it, and opens the result in RV. It
+sequence or a movie, and opens the result in RV. It
 reads the scene's pipeline context (show, season, sequence or asset,
 shot, task) and writes to the renders tree the pipeline expects. For a
 scene the pipeline does not recognize, Off Pipe mode writes to the
@@ -39,8 +39,9 @@ Maya project instead.
 - fxBlast keeps the same workspace control name across versions.
   Relaunching from the shelf clears a stale docked instance first, so
   an upgrade never leaves an old UI behind.
-- H.264 movies encode from a kept JPG sequence. ProRes movies encode
-  from a kept PNG sequence, for 10-bit output.
+- Movie formats blast their frames into a temporary local folder, encode
+  with ffmpeg, then delete the frames: only the movie is kept. H.264
+  encodes from JPG frames, ProRes from PNG frames, for 10-bit output.
 - Off Pipe mode is for scenes fxBlast cannot place in the pipeline (a
   test file, a scene opened outside the pipeline launcher). It never
   writes to the renders tree.

@@ -1,8 +1,8 @@
 """
 movie.py -- encode a blasted image sequence into a movie with ffmpeg.
 
-The image sequence is always kept; the movie is an extra file in the
-movies folder. No Maya imports -- pure Python.
+The frames are only the input: fxBlast writes them to a temporary folder
+and deletes them after the encode. No Maya imports -- pure Python.
 """
 
 from __future__ import annotations
@@ -118,11 +118,14 @@ def _clean_env() -> dict:
 def encode(
     args:         list[str],
     keep_waiting: Optional[Callable[[], bool]] = None,
+    cwd:          Optional[str] = None,
 ) -> None:
     """
     Run ffmpeg and wait for it. `keep_waiting` is called while ffmpeg runs
     (the UI uses it to process events); when it returns False, ffmpeg is
     stopped, the partial movie is removed, and MovieCancelled is raised.
+    `cwd` is the folder ffmpeg runs in: with it, the frame pattern can be a
+    bare file name, so a temp path with spaces never reaches rez-env.
     """
     cmd = ffmpeg_prefix() + args
     out_path = args[-1]
@@ -133,7 +136,8 @@ def encode(
     with tempfile.TemporaryFile() as err:
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err,
-                                    env=_clean_env(), creationflags=_NO_WINDOW)
+                                    env=_clean_env(), creationflags=_NO_WINDOW,
+                                    cwd=cwd)
         except OSError as exc:
             raise MovieError(f"Could not start ffmpeg:\n\n{exc}") from exc
 

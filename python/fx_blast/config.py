@@ -93,7 +93,8 @@ FORMAT_EXTENSIONS = {
 }
 
 # ── Movies ─────────────────────────────────────────────────────────────────────
-# A movie format still blasts (and keeps) an image sequence, then encodes it
+# A movie format still blasts an image sequence (into a temporary folder that
+# is deleted afterwards), then encodes it
 # with ffmpeg into the movies folder. JPG feeds H.264 (small, 8-bit anyway);
 # PNG feeds ProRes so the 10-bit codec gets lossless input.
 
@@ -105,8 +106,8 @@ MOVIE_LABELS = {
 }
 
 MOVIE_TOOLTIPS = {
-    "h264":   "H.264 .mov - blasts a JPG sequence (kept), then encodes it next to the frames.",
-    "prores": "ProRes .mov - blasts a PNG sequence (kept), then encodes it next to the frames.",
+    "h264":   "H.264 .mov - blasts JPG frames into a temporary folder, encodes the movie, then deletes the frames.",
+    "prores": "ProRes .mov - blasts PNG frames into a temporary folder, encodes the movie, then deletes the frames.",
 }
 
 MOVIE_SEQUENCE_FORMAT = {

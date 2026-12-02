@@ -114,6 +114,17 @@ def get_layout(tokens: SceneTokens):
     return mirror_layout(tokens.renders_root, prefix, key, desc), warning
 
 
+def pipeline_paths_cold() -> bool:
+    """True when get_layout() would wait for rez (first use in this session)."""
+    from .layout import pipeline_cache_ready
+    from .pipeline_context import _scene_in_task
+    try:
+        return bool(os.environ.get("FX_TASK_DIR")) \
+            and _scene_in_task(get_scene_path()) and not pipeline_cache_ready()
+    except Exception:
+        return False
+
+
 # ── Cameras ────────────────────────────────────────────────────────────────────
 
 def list_cameras(include_default: bool = False) -> list[dict]:
