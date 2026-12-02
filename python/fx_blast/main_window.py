@@ -694,8 +694,6 @@ class PlayblastTool(*_TOOL_BASES):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        import traceback
-        print("fxBlast: instance created by:\n" + "".join(traceback.format_stack(limit=8)[:-1]))
         self._tokens:                   Optional[SceneTokens]   = None
         self._layout:                   Optional[OutputLayout]   = None
         self._version:                  str                      = ""
