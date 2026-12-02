@@ -80,9 +80,19 @@ class OutputLayout:
 
     # ── names ────────────────────────────────────────────────────────────────
 
-    def component(self, camera: str, layer: Optional[str] = None) -> str:
-        """<camera>_<descriptor>[_<layer>] -- camera casing kept."""
-        parts = [camera] + ([self.descriptor] if self.descriptor else [])
+    def component(self, camera: str, layer: Optional[str] = None,
+                  by_workfile: bool = False, multi: bool = False) -> str:
+        """<camera>_<descriptor>[_<layer>] -- camera casing kept.
+
+        by_workfile: <descriptor> alone, or <descriptor>_<camera>[_<layer>]
+        when the blast has several cameras or layers (`multi`), so names
+        never collide. Without a descriptor it falls back to camera naming."""
+        if by_workfile and self.descriptor:
+            if not multi:
+                return self.descriptor
+            parts = [self.descriptor, camera]
+        else:
+            parts = [camera] + ([self.descriptor] if self.descriptor else [])
         if layer:
             parts.append(layer)
         return "_".join(parts)

@@ -3,20 +3,13 @@
 Does what R3.7 allows: import from fx_blast, call it, show UI. No business
 logic lives here -- that's all in fx_blast.main_window.
 
-One extra safety step: fxBlast's workspace control deliberately keeps the
-same object name (fxBlastWorkspaceControl) across versions, so existing
-docked layouts keep working. That means Maya can restore an old, already-
-built control on startup *before* this launcher ever runs -- so without
-this guard, the shelf button can silently redisplay stale UI instead of
-whatever is actually on disk. Deleting it first forces a clean rebuild
-every time.
+PlayblastTool.launch() also handles the control Maya may have restored from
+a saved layout (fxBlastWorkspaceControl keeps its name across versions): it
+reuses a live window, and replaces a stale control only after Maya has
+really removed it. Repeated clicks while it is opening are ignored.
 """
 
 
 def launch():
-    import maya.cmds as cmds
-    if cmds.workspaceControl("fxBlastWorkspaceControl", exists=True):
-        cmds.deleteUI("fxBlastWorkspaceControl")
-
     from fx_blast.main_window import PlayblastTool
     PlayblastTool.launch()

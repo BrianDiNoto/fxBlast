@@ -531,6 +531,40 @@ class _ResolutionDialog(QDialog):
 _active_loaders: list = []      # keeps a running thread alive if the window closes first
 
 
+class _Splash(QLabel):
+    """Small frameless "loading" box, shown before the window is built."""
+
+    def __init__(self) -> None:
+        super().__init__(None, Qt.SplashScreen | Qt.WindowStaysOnTopHint)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet(f"background-color:{_C_PANEL}; color:{_C_VALUE}; font-size:13px;"
+                           f"border:1px solid {_C_DIM}; padding:18px 28px;")
+        self._dots = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+
+    def start(self) -> None:
+        self._tick()
+        self._timer.start(400)
+        self.show()
+        QApplication.processEvents()            # paint it before the window build blocks
+
+    def _tick(self) -> None:
+        self._dots = (self._dots + 1) % 4
+        self.setText(
+            "fxBlast is loading" + "." * (self._dots + 1) +
+            f"<br><span style='font-size:11px; color:{_C_DIM};'>"
+            "The first launch takes a few seconds (rez).</span>")
+        self.adjustSize()
+        host = _maya_main_window()
+        area = host.geometry() if host is not None else QApplication.primaryScreen().geometry()
+        self.move(area.center() - self.rect().center())
+
+    def close(self) -> bool:
+        self._timer.stop()
+        return super().close()
+
+
 class _PathsLoader(QThread):
     """Asks the pipeline for its path templates (rez, several seconds the
     first time) without freezing Maya. No Maya calls in here."""
@@ -551,48 +585,105 @@ class PlayblastTool(*_TOOL_BASES):
 
     _instance: Optional[PlayblastTool] = None
 
+    _launching: bool = False
+    _splash: Optional[_Splash] = None
+    _CTRL = "fxBlastWorkspaceControl"
+    _STALE_RETRIES = 50             # x 100 ms: how long to wait for Maya to drop a stale control
+
     @classmethod
-    def launch(cls) -> PlayblastTool:
-        import maya.cmds as cmds
+    def _alive(cls) -> bool:
+        if cls._instance is None:
+            return False
+        try:
+            cls._instance.objectName()
+            return True
+        except RuntimeError:        # the C++ widget is gone
+            cls._instance = None
+            return False
 
-        ctrl = "fxBlastWorkspaceControl"
+    @classmethod
+    def _close_splash(cls) -> None:
+        if cls._splash is not None:
+            cls._splash.close()
+            cls._splash.deleteLater()
+            cls._splash = None
 
-        # If the workspace control already exists (open OR closed), restore it.
-        # Always restore as floating — docking is an explicit artist choice.
-        if cmds.workspaceControl(ctrl, query=True, exists=True):
-            cmds.workspaceControl(ctrl, edit=True,
-                                  restore=True, floating=True, visible=True)
+    @classmethod
+    def _end_launch(cls) -> None:
+        cls._launching = False
+        cls._close_splash()
+
+    @classmethod
+    def launch(cls) -> Optional[PlayblastTool]:
+        """Open fxBlast, or bring the open one forward. Safe to call again
+        while a launch is still running (the extra clicks are ignored)."""
+        if cls._launching:
+            return cls._instance
+        cls._launching = True
+        try:
+            import maya.cmds as cmds
+            # Our instance is alive: restore it floating (docking is an
+            # explicit artist choice) and raise it. Nothing is deleted.
+            if cls._alive() and cmds.workspaceControl(cls._CTRL, query=True, exists=True):
+                cls._launching = False
+                cmds.workspaceControl(cls._CTRL, edit=True,
+                                      restore=True, floating=True, visible=True)
+                cls._instance.raise_()
+                cls._instance.activateWindow()
+                return cls._instance
+            cls._splash = _Splash()
+            cls._splash.start()
+            cls._build(0)
+        except Exception:
+            cls._end_launch()
+            raise
+        return cls._instance
+
+    @classmethod
+    def _build(cls, tries: int) -> None:
+        """Create the window once no control of our name is left in Maya."""
+        try:
+            import maya.cmds as cmds
+            if cmds.workspaceControl(cls._CTRL, query=True, exists=True):
+                # Stale control (from a saved layout, or a dead instance).
+                # Maya removes it lazily: ask once, then wait until it is gone.
+                if tries == 0:
+                    cmds.deleteUI(cls._CTRL)
+                if tries >= cls._STALE_RETRIES:
+                    raise RuntimeError(f"Maya did not remove the old {cls._CTRL}.")
+                QTimer.singleShot(100, lambda: cls._build(tries + 1))
+                return
             if cls._instance is not None:
                 try:
-                    cls._instance.raise_()
-                    cls._instance.activateWindow()
-                except RuntimeError:
-                    cls._instance = None
-            return cls._instance
+                    cls._instance.close()
+                except Exception:
+                    pass
+                cls._instance = None
 
-        # No workspace control exists yet — create fresh instance.
-        if cls._instance is not None:
-            try:
-                cls._instance.close()
-            except Exception:
-                pass
-            cls._instance = None
-
-        inst = cls()
-        width, height = inst._locked_w, inst.wanted_height()
-        for kwargs in (dict(width=width, height=height, widthSizingProperty="fixed"),
-                       dict(width=width, height=height), {}):
-            try:
-                inst.show(dockable=True, floating=True, **kwargs)
-                break
-            except TypeError:
-                continue
-        else:
-            inst.show()
-        cls._instance = inst
-        # After Maya has wrapped the widget in its workspace control
-        QTimer.singleShot(0, inst.fit_initial_size)
-        return inst
+            inst = cls()
+            cls._instance = inst
+            width, height = inst._locked_w, inst.wanted_height()
+            for kwargs in (dict(width=width, height=height, widthSizingProperty="fixed"),
+                           dict(width=width, height=height), {}):
+                try:
+                    inst.show(dockable=True, floating=True, **kwargs)
+                    break
+                except TypeError:
+                    continue
+            else:
+                inst.show()
+            # One sizing step, after Maya has wrapped the widget in its control
+            QTimer.singleShot(0, inst.fit_initial_size)
+            cls._launching = False          # the splash stays until the first refresh ends
+        except Exception as exc:
+            cls._end_launch()
+            if tries > 0:       # inside a timer callback: raising only logs
+                try:
+                    import maya.cmds as cmds
+                    cmds.warning(f"fxBlast: could not open: {exc}")
+                except Exception:
+                    pass
+            raise
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -607,9 +698,6 @@ class PlayblastTool(*_TOOL_BASES):
         self._rg_update_pending:        bool                     = False
         self._lb:                       Optional[dict]           = None
 
-        self._loading_ov:               Optional[QLabel]         = None
-        self._loading_timer:            Optional[QTimer]         = None
-
         self._setup_window()
         self._build_ui()
         self._start_first_refresh()
@@ -617,24 +705,15 @@ class PlayblastTool(*_TOOL_BASES):
     # ── First launch ──────────────────────────────────────────────────────────
 
     def _start_first_refresh(self) -> None:
-        """Read the scene now, or -- when the pipeline paths need rez -- show
-        a loading screen and read them in a thread first."""
+        """Read the scene now, or -- when the pipeline paths need rez -- read
+        them in a thread first. The launch splash closes when this is done."""
         from .maya_bridge import pipeline_paths_cold
         if not pipeline_paths_cold():
-            self._refresh_scene()
+            try:
+                self._refresh_scene()
+            finally:
+                PlayblastTool._close_splash()
             return
-        ov = QLabel(self)
-        ov.setAlignment(Qt.AlignCenter)
-        ov.setStyleSheet(f"background-color:{_C_PANEL}; color:{_C_VALUE}; font-size:13px;")
-        ov.setGeometry(self.rect())
-        ov.raise_()
-        ov.show()
-        self._loading_ov = ov
-        self._loading_dots = 0
-        self._tick_loading()
-        self._loading_timer = QTimer(self)
-        self._loading_timer.timeout.connect(self._tick_loading)
-        self._loading_timer.start(400)
 
         loader = _PathsLoader()
         _active_loaders.append(loader)
@@ -642,32 +721,17 @@ class PlayblastTool(*_TOOL_BASES):
         loader.finished.connect(self._finish_first_refresh)
         loader.start()
 
-    def _tick_loading(self) -> None:
-        if self._loading_ov is None:
-            return
-        self._loading_dots = (self._loading_dots + 1) % 4
-        self._loading_ov.setText(
-            "Loading pipeline paths" + "." * self._loading_dots
-            + f"<br><span style='font-size:11px; color:{_C_DIM};'>"
-              "This takes a few seconds the first time.</span>")
-
     def _finish_first_refresh(self) -> None:
-        if self._loading_timer is not None:
-            self._loading_timer.stop()
-            self._loading_timer = None
-        if self._loading_ov is not None:
-            self._loading_ov.hide()
-            self._loading_ov.deleteLater()
-            self._loading_ov = None
-        self._refresh_scene()
-        self.fit_initial_size()         # breadcrumb and banner can change the size
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if self._loading_ov is not None:
-            self._loading_ov.setGeometry(self.rect())
+        try:
+            if PlayblastTool._instance is not self:
+                return                  # window closed while the paths loaded
+            self._refresh_scene()
+            self.fit_initial_size()     # breadcrumb and banner can change the size
+        finally:
+            PlayblastTool._close_splash()
 
     def closeEvent(self, event):
+        PlayblastTool._close_splash()
         self._end_burn_preview()
         try:
             from .maya_bridge import kill_script_jobs
@@ -1097,9 +1161,8 @@ class PlayblastTool(*_TOOL_BASES):
         if need != getattr(self, "_locked_w", 0):
             self._locked_w = need
             self.setFixedWidth(need)
-            self._resize_workspace_control(width=need)
-            if self.isVisible():
-                self._lock_floating_window()
+            if getattr(self, "_sized", False):      # a later growth, after the first fit
+                self._resize_workspace_control(width=need)
 
     def wanted_height(self) -> int:
         """Tall enough to show the whole tab, capped to 90% of the screen."""
@@ -1112,27 +1175,15 @@ class PlayblastTool(*_TOOL_BASES):
         return min(want, int(screen.height() * 0.9))
 
     def fit_initial_size(self) -> None:
-        """Open at the full tab height, so the bottom is never cut off."""
+        """Size the tool and its workspace control together, once Maya has
+        wrapped the widget: the full tab height (so the bottom is never cut
+        off) and the locked width (so the wrapper is never wider than the
+        tool)."""
         self._lock_width()
         h = self.wanted_height()
         self.resize(self.width(), h)
-        self._resize_workspace_control(height=h)
-        self._lock_floating_window()
-
-    def _lock_floating_window(self) -> None:
-        """Maya's floating window around the tool ignores the tool's own fixed
-        width: lock the window itself (never Maya's main window when docked)."""
-        try:
-            import maya.cmds as cmds
-            if not cmds.workspaceControl("fxBlastWorkspaceControl", query=True, floating=True):
-                return
-        except Exception:
-            pass
-        win = self.window()
-        if win is None or win is self:
-            return
-        border = self.mapTo(win, QPoint(0, 0)).x()
-        win.setFixedWidth(self._locked_w + 2 * border)
+        self._sized = True
+        self._resize_workspace_control(width=self._locked_w, height=h)
 
     def _resize_workspace_control(self, width: Optional[int] = None,
                                   height: Optional[int] = None) -> None:
@@ -1389,6 +1440,22 @@ class PlayblastTool(*_TOOL_BASES):
             self._prores_group.addButton(rb, k)
             grid.addWidget(rb, 2, k + 1)
             self._prores_btns.append(rb)
+
+        # Name by: camera (default) or the workfile's name
+        name_lbl = QLabel("Name by"); name_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
+        grid.addWidget(name_lbl, 3, 0)
+        self._name_group = QButtonGroup(self)
+        for k, (label, tip) in enumerate((
+                ("Camera", "<camera>_<workfile>"),
+                ("Workfile", "<workfile>; with several cameras or layers: "
+                             "<workfile>_<camera>[_<layer>]"))):
+            rb = QRadioButton(label)
+            rb.setStyleSheet(f"font-size:12px; color:{_C_VALUE};")
+            rb.setToolTip(tip)
+            rb.setChecked(k == 0)
+            self._name_group.addButton(rb, k)
+            rb.toggled.connect(self._update_output_preview)
+            grid.addWidget(rb, 3, k + 1)
         grid.setColumnStretch(4, 1)
         layout.addLayout(grid)
         self._on_format_changed()
@@ -2350,10 +2417,17 @@ class PlayblastTool(*_TOOL_BASES):
         )
         return reply == QMessageBox.Yes
 
-    def _component(self, cam: dict, layer: Optional[str] = None) -> str:
-        """<camera>_<descriptor>[_<layer>], camera casing kept."""
+    def _component(self, cam: dict, layer: Optional[str] = None,
+                   multi: bool = False) -> str:
+        """Blast name, camera casing kept. `multi`: the batch has several
+        cameras or layers (Workfile naming then adds them)."""
         return self._layout.component(_cam_slug(cam["label"]),
-                                      _cam_slug(layer) if layer else None)
+                                      _cam_slug(layer) if layer else None,
+                                      by_workfile=self._name_by_workfile(),
+                                      multi=multi)
+
+    def _name_by_workfile(self) -> bool:
+        return self._name_group.checkedId() == 1
 
     def _blast_size(self, cam: dict) -> tuple:
         """Size of the frames on disk (anamorphic blasts are squeezed)."""
@@ -2538,12 +2612,14 @@ class PlayblastTool(*_TOOL_BASES):
         ext = FORMAT_EXTENSIONS[self._sequence_format()]
         if self._movie_format():
             if not self._confirm_overwrite_movies([
-                    self._layout.movie_path(self._component(c), self._version,
+                    self._layout.movie_path(self._component(c, multi=len(cams) > 1),
+                                            self._version,
                                             self._movie_codec(), *self._blast_size(c))
                     for c in cams]):
                 return
         elif not self._confirm_overwrite([
-                self._layout.frames_dir(self._component(c), self._version, ext)
+                self._layout.frames_dir(self._component(c, multi=len(cams) > 1),
+                                        self._version, ext)
                 for c in cams]):
             return
 
@@ -2562,7 +2638,7 @@ class PlayblastTool(*_TOOL_BASES):
                 self._progress(f"Blasting {idx+1}/{len(cams)} \u2014 {cam['label']}..."
                                if is_multi else f"Blasting \u2014 {cam['label']}...")
                 try:
-                    last_folder = self._blast_one(cam, self._component(cam), s, fps,
+                    last_folder = self._blast_one(cam, self._component(cam, multi=is_multi), s, fps,
                                                   panel=panel)
                 except _Stopped as exc:
                     stopped, stop_reason = True, str(exc) or "Stop pressed"; break
@@ -2597,12 +2673,14 @@ class PlayblastTool(*_TOOL_BASES):
         ext = FORMAT_EXTENSIONS[self._sequence_format()]
         if self._movie_format():
             if not self._confirm_overwrite_movies([
-                    self._layout.movie_path(self._component(cam, layer), self._version,
+                    self._layout.movie_path(self._component(cam, layer, len(jobs) > 1),
+                                            self._version,
                                             self._movie_codec(), *self._blast_size(cam))
                     for layer, cam in jobs]):
                 return
         elif not self._confirm_overwrite([
-                self._layout.frames_dir(self._component(cam, layer), self._version, ext)
+                self._layout.frames_dir(self._component(cam, layer, len(jobs) > 1),
+                                        self._version, ext)
                 for layer, cam in jobs]):
             return
         from .maya_bridge import (get_active_model_panel, get_current_render_layer,
@@ -2652,7 +2730,8 @@ class PlayblastTool(*_TOOL_BASES):
             if active != layer:
                 lb["errors"].append(f"{layer}: active layer was '{active}' at blast time")
             lb["last"] = self._blast_one(
-                cam, self._component(cam, layer), dict(lb["s"], _layer=layer), lb["fps"],
+                cam, self._component(cam, layer, len(lb["jobs"]) > 1),
+                dict(lb["s"], _layer=layer), lb["fps"],
                 hud_camera_name=f"{layer}   {cam['label']}",
                 panel=lb["panel"], offscreen=False,
             )
@@ -2987,7 +3066,7 @@ class PlayblastTool(*_TOOL_BASES):
             if cmds.workspaceControl(ctrl, query=True, exists=True):
                 cmds.workspaceControl(ctrl, edit=True, floating=True)
                 self._set_status("")
-                QTimer.singleShot(0, self._lock_floating_window)
+                QTimer.singleShot(0, self.fit_initial_size)
         except Exception as exc:
             self._set_status(f"Undock error: {exc}", error=True)
 
