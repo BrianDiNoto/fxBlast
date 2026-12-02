@@ -649,16 +649,23 @@ class PlayblastTool(*_TOOL_BASES):
                 # Maya removes it lazily: ask once, then wait until it is gone.
                 if tries == 0:
                     cmds.deleteUI(cls._CTRL)
+                    try:
+                        cmds.workspaceControlState(cls._CTRL, remove=True)
+                    except Exception:
+                        pass
                 if tries >= cls._STALE_RETRIES:
                     raise RuntimeError(f"Maya did not remove the old {cls._CTRL}.")
                 QTimer.singleShot(100, lambda: cls._build(tries + 1))
                 return
-            if cls._instance is not None:
-                try:
-                    cls._instance.close()
-                except Exception:
-                    pass
-                cls._instance = None
+            # Close every old fxBlast window, including orphans Maya never wrapped
+            for w in list(QApplication.allWidgets()):
+                if isinstance(w, cls):
+                    try:
+                        w.close()
+                        w.deleteLater()
+                    except Exception:
+                        pass
+            cls._instance = None
 
             inst = cls()
             cls._instance = inst
@@ -687,6 +694,8 @@ class PlayblastTool(*_TOOL_BASES):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        import traceback
+        print("fxBlast: instance created by:\n" + "".join(traceback.format_stack(limit=8)[:-1]))
         self._tokens:                   Optional[SceneTokens]   = None
         self._layout:                   Optional[OutputLayout]   = None
         self._version:                  str                      = ""
@@ -738,7 +747,8 @@ class PlayblastTool(*_TOOL_BASES):
             kill_script_jobs(self._rg_jobs); self._rg_jobs = []
         except Exception:
             pass
-        PlayblastTool._instance = None
+        if PlayblastTool._instance is self:     # a late close of an old window must not clear the live one
+            PlayblastTool._instance = None
         super().closeEvent(event)
 
     def _setup_window(self) -> None:
@@ -835,6 +845,7 @@ class PlayblastTool(*_TOOL_BASES):
         root.addWidget(self._simple_cam_lbl)
         # Note sits right above the Playblast button on every tab
         root.addWidget(self._build_note_section())
+        root.addWidget(self._build_name_by_row())
         root.addWidget(self._build_hero_button())
 
         self._versions_section = self._build_versions_section()
@@ -1441,21 +1452,6 @@ class PlayblastTool(*_TOOL_BASES):
             grid.addWidget(rb, 2, k + 1)
             self._prores_btns.append(rb)
 
-        # Name by: camera (default) or the workfile's name
-        name_lbl = QLabel("Name by"); name_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
-        grid.addWidget(name_lbl, 3, 0)
-        self._name_group = QButtonGroup(self)
-        for k, (label, tip) in enumerate((
-                ("Camera", "<camera>_<workfile>"),
-                ("Workfile", "<workfile>; with several cameras or layers: "
-                             "<workfile>_<camera>[_<layer>]"))):
-            rb = QRadioButton(label)
-            rb.setStyleSheet(f"font-size:12px; color:{_C_VALUE};")
-            rb.setToolTip(tip)
-            rb.setChecked(k == 0)
-            self._name_group.addButton(rb, k)
-            rb.toggled.connect(self._update_output_preview)
-            grid.addWidget(rb, 3, k + 1)
         grid.setColumnStretch(4, 1)
         layout.addLayout(grid)
         self._on_format_changed()
@@ -1485,6 +1481,30 @@ class PlayblastTool(*_TOOL_BASES):
             self._update_output_preview()
 
     # ── Note ─────────────────────────────────────────────────────────────────
+
+    def _build_name_by_row(self) -> QWidget:
+        """Name by: camera (default) or the workfile's name. Sits right above
+        the Playblast button, in larger text than the Format rows."""
+        w = QWidget()
+        row = QHBoxLayout(w)
+        row.setContentsMargins(0, 2, 0, 2); row.setSpacing(14)
+        lbl = QLabel("Name playblast by")
+        lbl.setStyleSheet(f"font-size:13px; font-weight:bold; color:{_C_VALUE};")
+        row.addWidget(lbl)
+        self._name_group = QButtonGroup(self)
+        for k, (label, tip) in enumerate((
+                ("Camera", "<camera>_<workfile>"),
+                ("Workfile", "<workfile>; with several cameras or layers: "
+                             "<workfile>_<camera>[_<layer>]"))):
+            rb = QRadioButton(label)
+            rb.setStyleSheet(f"font-size:13px; color:{_C_VALUE};")
+            rb.setToolTip(tip)
+            rb.setChecked(k == 0)
+            self._name_group.addButton(rb, k)
+            rb.toggled.connect(self._update_output_preview)
+            row.addWidget(rb)
+        row.addStretch()
+        return w
 
     def _build_note_section(self) -> QWidget:
         w      = QWidget()
