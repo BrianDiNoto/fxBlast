@@ -645,30 +645,6 @@ def set_panel_camera(panel: str, camera: str) -> None:
     cmds.modelPanel(panel, edit=True, camera=camera)
 
 
-# ── Scene note reader ──────────────────────────────────────────────────────────
-
-def read_scene_note(scene_path: str) -> str:
-    """
-    Read the artist note from the file save tool sidecar .txt file.
-
-    Sidecar format (one value per line):
-        line 1 -- username
-        line 2 -- date/time
-        line 3 -- note text
-
-    Returns empty string if the sidecar does not exist or cannot be read.
-    """
-    sidecar = scene_path + ".txt"
-    if not os.path.isfile(sidecar):
-        return ""
-    try:
-        with open(sidecar, "r", encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        return lines[2].strip() if len(lines) >= 3 else ""
-    except Exception:
-        return ""
-
-
 # ── Image dimension reader ─────────────────────────────────────────────────────
 
 def read_image_dimensions(path: str) -> Optional[tuple[int, int]]:

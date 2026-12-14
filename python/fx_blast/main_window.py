@@ -18,7 +18,7 @@ try:
         QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog,
         QDialogButtonBox, QDoubleSpinBox, QFrame, QFormLayout, QGridLayout,
         QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-        QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+        QListWidget, QListWidgetItem, QMenu, QMessageBox,
         QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QStyle,
         QStyle, QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
@@ -29,7 +29,7 @@ except ImportError:
         QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog,
         QDialogButtonBox, QDoubleSpinBox, QFrame, QFormLayout, QGridLayout,
         QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-        QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+        QListWidget, QListWidgetItem, QMenu, QMessageBox,
         QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QStyle,
         QStyle, QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
@@ -53,7 +53,7 @@ from .config import (
     PRORES_PROFILES, RV_PATH,
 )
 from .scene_parser import ParseError, SceneTokens
-from .layout import OutputLayout, load_meta, save_meta
+from .layout import OutputLayout, save_meta
 
 # Radio-button ids in the Format section: sequences first, then movies
 _ALL_FORMATS = IMAGE_FORMATS + MOVIE_FORMATS
@@ -89,7 +89,6 @@ def _movie_frame_names(meta: dict) -> list[str]:
 _ROLE_PLAY  = Qt.UserRole + 10     # folder with the frames (Play in RV)
 _ROLE_OPEN  = Qt.UserRole + 11     # folder for Open file location
 _ROLE_DIRS  = Qt.UserRole + 12     # blast folders a row covers (Delete)
-_ROLE_METAS = Qt.UserRole + 13     # fxblast.json paths a row covers (notes)
 
 _COL_PLAY       = 0
 _COL_VERSION    = 1
@@ -97,7 +96,6 @@ _COL_FRAMERANGE = 2
 _COL_FRAMES     = 3
 _COL_FPS        = 4
 _COL_RESOLUTION = 5
-_COL_NOTES      = 6
 
 # ── Palette ────────────────────────────────────────────────────────────────────
 _C_PANEL   = "#2b2b2b"        # window background
@@ -246,14 +244,6 @@ _S_TWIRL = """
         border-radius: 3px; font-size: 12px; color: #b4b4b4;
     }
     QPushButton:hover { background: rgba(255,255,255,0.06); color: #ffffff; }
-"""
-_S_NOTE_EDIT = f"""
-    QLineEdit {{
-        background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.10);
-        border-radius: 3px; padding: 5px 8px;
-        font-size: 12px; color: {_C_VALUE};
-    }}
-    QLineEdit:focus {{ border-color: rgba(255,255,255,0.22); }}
 """
 _S_SMALL_BTN = "font-size: 11px; padding: 3px 8px;"
 # Mode tabs under the breadcrumb: Simple / Advanced / Manual
@@ -465,7 +455,7 @@ _ROLE_RIGHT_TEXT = Qt.UserRole + 1
 
 
 class _RightTextDelegate(QStyledItemDelegate):
-    """Draws the item normally, then a dim right-aligned note (the camera's
+    """Draws the item normally, then a dim right-aligned label (the camera's
     resolution). The hovered row also shows the right-click hint."""
 
     HINT = "right-click to set"
@@ -829,8 +819,6 @@ class PlayblastTool(QWidget):
         self._simple_cam_lbl = QLabel()
         self._simple_cam_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
         root.addWidget(self._simple_cam_lbl)
-        # Note sits right above the Playblast button on every tab
-        root.addWidget(self._build_note_section())
         root.addWidget(self._build_name_by_row())
         root.addWidget(self._build_hero_button())
 
@@ -939,7 +927,7 @@ class PlayblastTool(QWidget):
 
     def _apply_tab_mode(self) -> None:
         """Simple hides the Advanced-only sections. Both tabs share the same
-        widgets, so frame range, format, note etc. never go out of sync."""
+        widgets, so frame range, format etc. never go out of sync."""
         simple = self._is_simple()
         for w in (self._cam_hline, self._cam_section, self._layers_section):
             w.setVisible(not simple)
@@ -1425,8 +1413,6 @@ class PlayblastTool(QWidget):
         if self._tokens is not None:
             self._update_output_preview()
 
-    # ── Note ─────────────────────────────────────────────────────────────────
-
     def _build_name_by_row(self) -> QWidget:
         """Name by: camera (default) or the workfile's name. Sits right above
         the Playblast button, in larger text than the Format rows."""
@@ -1449,22 +1435,6 @@ class PlayblastTool(QWidget):
             rb.toggled.connect(self._update_output_preview)
             row.addWidget(rb)
         row.addStretch()
-        return w
-
-    def _build_note_section(self) -> QWidget:
-        w      = QWidget()
-        layout = QVBoxLayout(w)
-        layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(5)
-        layout.addWidget(_section_header("Note"))
-        self._note_edit = QLineEdit()
-        self._note_edit.setPlaceholderText(
-            "Pre-populated from file save tool if available, or type a note here..."
-        )
-        self._note_edit.setStyleSheet(_S_NOTE_EDIT)
-        layout.addWidget(self._note_edit)
-        self._note_source_lbl = QLabel()
-        self._note_source_lbl.setStyleSheet(f"font-size:11px; color:{_C_DIM};")
-        layout.addWidget(self._note_source_lbl)
         return w
 
     # ── Playblast Options (collapsible) ───────────────────────────────────────
@@ -1782,9 +1752,9 @@ class PlayblastTool(QWidget):
         layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(0)
 
         self._ver_tree = QTreeWidget()
-        self._ver_tree.setColumnCount(7)
+        self._ver_tree.setColumnCount(6)
         self._ver_tree.setHeaderLabels(
-            ["", "Version", "Range", "Frames", "FPS", "Resolution", "Notes"])
+            ["", "Version", "Range", "Frames", "FPS", "Resolution"])
         self._ver_tree.setFixedHeight(224)
         self._ver_tree.setAlternatingRowColors(True)
         self._ver_tree.setRootIsDecorated(True)
@@ -1797,9 +1767,8 @@ class PlayblastTool(QWidget):
         hdr.resizeSection(_COL_FRAMERANGE, 72); hdr.resizeSection(_COL_FRAMES, 52)
         hdr.resizeSection(_COL_FPS, 52); hdr.resizeSection(_COL_RESOLUTION, 90)
         hdr.setSectionResizeMode(_COL_PLAY, QHeaderView.Fixed)
-        hdr.setSectionResizeMode(_COL_NOTES, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(_COL_RESOLUTION, QHeaderView.Stretch)
 
-        self._ver_tree.itemChanged.connect(self._on_notes_changed)
         self._ver_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self._ver_tree.customContextMenuRequested.connect(self._on_version_context_menu)
         layout.addWidget(self._ver_tree)
@@ -1834,26 +1803,6 @@ class PlayblastTool(QWidget):
         btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda checked=False, f=folder: self._launch_rv(f))
         return btn
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # Persistence
-    # ══════════════════════════════════════════════════════════════════════════
-
-    def _on_notes_changed(self, item: QTreeWidgetItem, column: int) -> None:
-        """A version's note is kept in every blast (camera/layer) of it."""
-        if column != _COL_NOTES or item.parent() is not None: return
-        note = item.text(_COL_NOTES).strip()
-        for path in item.data(_COL_NOTES, _ROLE_METAS) or []:
-            meta = load_meta(path); meta["note"] = note
-            try: save_meta(path, meta)
-            except Exception as exc:
-                self._set_status(f"Could not save the note: {exc}", error=True); return
-
-    def _version_note(self, version: str) -> str:
-        if self._layout is None: return ""
-        for meta in self._layout.scan().get(version, []):
-            if meta.get("note"): return meta["note"]
-        return ""
 
     # ══════════════════════════════════════════════════════════════════════════
     # Data refresh
@@ -1907,7 +1856,6 @@ class PlayblastTool(QWidget):
         self._watch_render_resolution()
         self._populate_scene_info()
         self._refresh_frame_range()
-        self._refresh_note()
         self._refresh_cameras()
         if self._layers_chk.isChecked():
             self._refresh_layers()
@@ -1922,18 +1870,6 @@ class PlayblastTool(QWidget):
             s, e = get_frame_range()
             self._start_spin.setValue(s); self._end_spin.setValue(e)
         except Exception: pass
-
-    def _refresh_note(self) -> None:
-        try:
-            from .maya_bridge import read_scene_note, get_scene_path
-            note = read_scene_note(get_scene_path())
-            if note:
-                self._note_edit.setText(note)
-                self._note_source_lbl.setText("  from file save tool"); return
-        except Exception: pass
-        stored = self._version_note(self._version)
-        self._note_edit.setText(stored)
-        self._note_source_lbl.setText("  from stored notes" if stored else "")
 
     def _refresh_cameras(self) -> None:
         if self._tokens is None: return
@@ -2007,22 +1943,20 @@ class PlayblastTool(QWidget):
                     frames, play = _movie_frame_names(m), movie
                 rows.append((m, play, frames, os.path.dirname(m["_path"])))
             all_frames = sorted(f for _, _, fr, _ in rows for f in fr)
-            note    = next((m.get("note") for m in metas if m.get("note")), "")
             fps_str = self._fps_str(metas[0])
             single  = len(rows) == 1
             res_str = self._res_str(metas[0], rows[0][2]) if single else "multi-cam"
 
             ver_item = QTreeWidgetItem(["", ver, rng(all_frames), str(len(all_frames)),
-                                        fps_str, res_str, note])
+                                        fps_str, res_str])
             ver_item.setData(_COL_VERSION, Qt.UserRole, ver)
             ver_item.setData(_COL_VERSION, _ROLE_PLAY, rows[0][1] if single else None)
             ver_item.setData(_COL_VERSION, _ROLE_OPEN,
                              rows[0][3] if single else self._layout.renders_root)
             ver_item.setData(_COL_VERSION, _ROLE_DIRS, [r[3] for r in rows])
-            ver_item.setData(_COL_NOTES, _ROLE_METAS, [m["_path"] for m in metas])
-            ver_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsEditable)
+            ver_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
             if ver == self._version:
-                for col in range(7): ver_item.setBackground(col, _COLOR_CURRENT)
+                for col in range(6): ver_item.setBackground(col, _COLOR_CURRENT)
                 ver_item.setText(_COL_VERSION, f"{ver}  *")
             centre(ver_item)
 
@@ -2031,13 +1965,13 @@ class PlayblastTool(QWidget):
                 name = m.get("camera", m["_component"])
                 if m.get("layer"): name = f"{m['layer']} / {name}"
                 child = QTreeWidgetItem(["", name, rng(frames), str(len(frames)),
-                                         self._fps_str(m), self._res_str(m, frames), ""])
+                                         self._fps_str(m), self._res_str(m, frames)])
                 child.setData(_COL_VERSION, Qt.UserRole, name)
                 child.setData(_COL_VERSION, _ROLE_PLAY, frames_dir)
                 child.setData(_COL_VERSION, _ROLE_OPEN, blast_dir)
                 child.setData(_COL_VERSION, _ROLE_DIRS, [blast_dir])
                 child.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-                for col in range(7): child.setBackground(col, _COLOR_CHILD)
+                for col in range(6): child.setBackground(col, _COLOR_CHILD)
                 centre(child)
                 ver_item.addChild(child); children.append(child)
             ver_item.setExpanded(True)
@@ -2349,7 +2283,6 @@ class PlayblastTool(QWidget):
             start   = self._start_spin.value(),
             end     = self._end_spin.value(),
             use_hud = self._hud_chk.isChecked(),
-            note    = self._note_edit.text().strip(),
         )
 
     def _confirm_overwrite(self, folders: list[str]) -> bool:
@@ -2503,7 +2436,7 @@ class PlayblastTool(QWidget):
 
         # fxblast.json: how the version list finds and describes this blast
         meta = dict(scene=lay.scene_key, component=comp, version=ver,
-                    camera=cam["label"], layer=s.get("_layer"), note=s["note"],
+                    camera=cam["label"], layer=s.get("_layer"),
                     frame_range=[s["start"], s["end"]], fps=fps,
                     resolution=[deliver_w, deliver_h], blast_size=[cam_w, cam_h],
                     format=s["fmt"], movie=movie, tool_version=_tool_version())

@@ -25,20 +25,17 @@ Maya project instead.
    - **Off Pipe** -- for a scene outside the pipeline. Output goes to
      the Maya project, not the renders tree.
 4. Set the frame range, the output format, and any burn-in text.
-5. Add a note. It is stamped into the burn-in HUD and saved with the
-   version.
-6. Click Playblast. fxBlast writes the frames, encodes the movie if
+5. Click Playblast. fxBlast writes the frames, encodes the movie if
    one was requested, and opens the result in RV.
-7. From the version list, use "Play in RV" on a sequence row, or
+6. From the version list, use "Play in RV" on a sequence row, or
    "Open folder" to jump to the files on disk.
 
-## Notes
+## Details
 
 - RV is not managed by rez at this studio. If RV does not launch, set
   the `FX_RV_PATH` environment variable to the `rv.exe` path.
-- fxBlast keeps the same workspace control name across versions.
-  Relaunching from the shelf clears a stale docked instance first, so
-  an upgrade never leaves an old UI behind.
+- fxBlast is a plain window owned by Maya's main window; it does not
+  dock. Clicking the shelf button again brings the open window forward.
 - Movie formats blast their frames into a temporary local folder, encode
   with ffmpeg, then delete the frames: only the movie is kept. H.264
   encodes from JPG frames, ProRes from PNG frames, for 10-bit output.
