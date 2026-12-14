@@ -44,12 +44,6 @@ try:
 except ImportError:
     QSvgRenderer = None          # no icons, everything else works
 
-try:
-    from maya.app.general.mayaMixin import MayaQWidgetDockableMixin as _DockMixin
-    _TOOL_BASES = (_DockMixin, QWidget)
-except ImportError:
-    _TOOL_BASES = (QWidget,)
-
 from .config import (
     ANAMORPHIC_SQUEEZE_FACTORS, BURN_IN_CORNERS, BURN_IN_FIELDS,
     DEFAULT_BURN_IN_CORNER, DEFAULT_FORMAT,
@@ -286,15 +280,6 @@ _S_HERO = """
     QLabel#fxBlastHeroSub:disabled   { color: #8f8f8f; }
 """
 _S_SUB_LBL   = f"font-size: 11px; color: {_C_DIM}; margin-left: 20px;"
-_S_DOCK_BTN  = """
-    QPushButton {
-        background: transparent; border: 1px solid transparent;
-        border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #b4b4b4;
-    }
-    QPushButton:hover   { background: rgba(255,255,255,0.06); color: #ffffff; }
-    QPushButton:pressed { background: rgba(255,255,255,0.12); color: #ffffff; }
-    QPushButton:disabled { color: #8f8f8f; }
-"""
 
 _S_ROOT = f"""
     QWidget#fxBlast {{ background: {_C_PANEL}; }}
@@ -406,6 +391,17 @@ def _maya_main_window() -> Optional[QWidget]:
         return wrapInstance(int(omui.MQtUtil.mainWindow()), QWidget)
     except Exception:
         return None
+
+
+def _later(ms: int, widget: QWidget, fn) -> None:
+    """Run fn after ms, unless the window was closed (it deletes itself) meanwhile."""
+    def run():
+        try:
+            widget.objectName()
+        except RuntimeError:        # the C++ widget is gone
+            return
+        fn()
+    QTimer.singleShot(ms, run)
 
 
 def _cam_slug(label: str) -> str:
@@ -581,14 +577,13 @@ class _PathsLoader(QThread):
 # Main window
 # ══════════════════════════════════════════════════════════════════════════════
 
-class PlayblastTool(*_TOOL_BASES):
+class PlayblastTool(QWidget):
 
     _instance: Optional[PlayblastTool] = None
 
     _launching: bool = False
     _splash: Optional[_Splash] = None
-    _CTRL = "fxBlastWorkspaceControl"
-    _STALE_RETRIES = 50             # x 100 ms: how long to wait for Maya to drop a stale control
+    _LEGACY_CTRL = "fxBlastWorkspaceControl"    # from older dockable versions / saved layouts
 
     @classmethod
     def _alive(cls) -> bool:
@@ -621,47 +616,20 @@ class PlayblastTool(*_TOOL_BASES):
             return cls._instance
         cls._launching = True
         try:
-            import maya.cmds as cmds
-            # Our instance is alive: restore it floating (docking is an
-            # explicit artist choice) and raise it. Nothing is deleted.
-            if cls._alive() and cmds.workspaceControl(cls._CTRL, query=True, exists=True):
+            # Our instance is alive: bring it forward. Nothing is deleted.
+            if cls._alive():
+                inst = cls._instance
+                if inst.isMinimized():
+                    inst.showNormal()
+                else:
+                    inst.show()
+                inst.raise_()
+                inst.activateWindow()
                 cls._launching = False
-                cmds.workspaceControl(cls._CTRL, edit=True,
-                                      restore=True, floating=True, visible=True)
-                cls._instance.raise_()
-                cls._instance.activateWindow()
-                return cls._instance
-            cls._splash = _Splash()
-            cls._splash.start()
-            cls._build(0)
-        except Exception:
-            cls._end_launch()
-            raise
-        return cls._instance
+                return inst
 
-    @classmethod
-    def _build(cls, tries: int) -> None:
-        """Create the window once no control of our name is left in Maya."""
-        try:
-            import maya.cmds as cmds
-            if cmds.workspaceControl(cls._CTRL, query=True, exists=True):
-                # Stale control (from a saved layout, or a dead instance).
-                # Maya removes it lazily: ask once, then wait until it is gone.
-                if tries == 0:
-                    cmds.deleteUI(cls._CTRL)
-                    try:
-                        cmds.workspaceControlState(cls._CTRL, remove=True)
-                    except Exception:
-                        pass
-                if tries >= cls._STALE_RETRIES:
-                    raise RuntimeError(f"Maya did not remove the old {cls._CTRL}.")
-                QTimer.singleShot(100, lambda: cls._build(tries + 1))
-                return
-            # Close every old fxBlast window, including orphans Maya never wrapped.
-            # Clear each one's name first: show() finds the widget to wrap by
-            # object name (MQtUtil.findControl), and an old window that is only
-            # waiting for deleteLater() would be wrapped instead of the new one,
-            # leaving an empty grey control and a loose window.
+            # Close every leftover fxBlast window (clear its name first, so
+            # nothing finds it by name while it waits for deleteLater()).
             for w in list(QApplication.allWidgets()):
                 if isinstance(w, cls):
                     try:
@@ -671,35 +639,35 @@ class PlayblastTool(*_TOOL_BASES):
                     except Exception:
                         pass
             cls._instance = None
+            cls._delete_legacy_control()
 
-            inst = cls()
+            cls._splash = _Splash()
+            cls._splash.start()
+            inst = cls(_maya_main_window())
             cls._instance = inst
-            width, height = inst._locked_w, inst.wanted_height()
-            for kwargs in (dict(width=width, height=height, widthSizingProperty="fixed"),
-                           dict(width=width, height=height), {}):
-                try:
-                    # Do not pass retain=False: Maya then leaves the widget as a
-                    # parentless top-level window, outside its workspace control
-                    inst.show(dockable=True, floating=True, **kwargs)
-                    break
-                except TypeError:
-                    continue
-            else:
-                inst.show()
-            if inst.parent() is None:
-                print(f"[fxBlast] warning: Maya did not put the window in {cls._CTRL}")
-            # One sizing step, after Maya has wrapped the widget in its control
-            QTimer.singleShot(0, inst.fit_initial_size)
+            inst.show()
+            _later(0, inst, inst.fit_initial_size)
             cls._launching = False          # the splash stays until the first refresh ends
-        except Exception as exc:
+        except Exception:
             cls._end_launch()
-            if tries > 0:       # inside a timer callback: raising only logs
-                try:
-                    import maya.cmds as cmds
-                    cmds.warning(f"fxBlast: could not open: {exc}")
-                except Exception:
-                    pass
             raise
+        return cls._instance
+
+    @classmethod
+    def _delete_legacy_control(cls) -> None:
+        """Older versions were dockable: remove their workspace control if
+        Maya still has one (e.g. restored from a saved layout)."""
+        try:
+            import maya.cmds as cmds
+            if cmds.workspaceControl(cls._LEGACY_CTRL, query=True, exists=True):
+                cmds.deleteUI(cls._LEGACY_CTRL)
+        except Exception:
+            pass
+        try:
+            import maya.cmds as cmds
+            cmds.workspaceControlState(cls._LEGACY_CTRL, remove=True)
+        except Exception:
+            pass
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -738,30 +706,41 @@ class PlayblastTool(*_TOOL_BASES):
         loader.start()
 
     def _finish_first_refresh(self) -> None:
+        if PlayblastTool._instance is not self:
+            return      # window closed while the paths loaded: the splash may be a newer launch's
         try:
-            if PlayblastTool._instance is not self:
-                return                  # window closed while the paths loaded
             self._refresh_scene()
             self.fit_initial_size()     # breadcrumb and banner can change the size
         finally:
             PlayblastTool._close_splash()
 
     def closeEvent(self, event):
+        if self._busy:              # a blast runs on timers: let it finish or be stopped first
+            event.ignore()
+            self._set_status("Stop the playblast before closing fxBlast", error=True)
+            return
+        if PlayblastTool._instance is self:     # a late close of an old window must not clear the live one
+            PlayblastTool._instance = None
         PlayblastTool._close_splash()
-        self._end_burn_preview()
+        try:
+            self._end_burn_preview()
+        except Exception:
+            pass
         try:
             from .maya_bridge import kill_script_jobs
             kill_script_jobs(self._rg_jobs); self._rg_jobs = []
         except Exception:
             pass
-        if PlayblastTool._instance is self:     # a late close of an old window must not clear the live one
-            PlayblastTool._instance = None
         super().closeEvent(event)
 
     def _setup_window(self) -> None:
         from . import __version__
         self.setWindowTitle(f"fxBlast {__version__}")
-        self.setObjectName("fxBlast")   # workspace control = "fxBlastWorkspaceControl"
+        self.setObjectName("fxBlast")
+        # Own top-level window over Maya's main window (title bar, minimize,
+        # close); closing it destroys it.
+        self.setWindowFlags(Qt.Window)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setMinimumWidth(460)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(_S_ROOT)
@@ -874,14 +853,7 @@ class PlayblastTool(*_TOOL_BASES):
 
         footer = QHBoxLayout(); footer.setSpacing(0)
         footer.setContentsMargins(10, 6, 10, 0)
-        self._undock_btn = QPushButton("Undock")
-        self._undock_btn.setStyleSheet(_S_DOCK_BTN)
-        self._undock_btn.clicked.connect(self._undock)
-        self._dock_btn = QPushButton("Dock right")
-        self._dock_btn.setStyleSheet(_S_DOCK_BTN)
-        self._dock_btn.clicked.connect(self._dock_to_right)
-        for b in (self._refresh_btn, self._undock_btn, self._dock_btn):
-            footer.addWidget(b, 1)
+        footer.addWidget(self._refresh_btn, 1)
         outer.addLayout(footer)
 
         self._apply_tab_mode()
@@ -955,27 +927,15 @@ class PlayblastTool(*_TOOL_BASES):
         self._refit_height()
 
     def _refit_height(self) -> None:
-        """Floating window: height follows the tab and the open sections, so
-        nothing is cut off (above 90% of the screen, the tab scrolls).
-        Docked, Maya owns the height."""
+        """Height follows the tab and the open sections, so nothing is cut
+        off (above 90% of the screen, the tab scrolls)."""
         if not self.isVisible():
             return
-        try:
-            import maya.cmds as cmds
-            if not cmds.workspaceControl("fxBlastWorkspaceControl", query=True, floating=True):
-                return
-        except Exception:
-            pass
-        QTimer.singleShot(0, self._apply_height)
+        _later(0, self, self._apply_height)
 
     def _apply_height(self) -> None:
         self._content.adjustSize()
-        h = self.wanted_height()
-        win = self.window()
-        if win is not None and win is not self:
-            win.resize(win.width(), win.height() - self.height() + h)
-        self.resize(self.width(), h)
-        self._resize_workspace_control(height=h)
+        self.resize(self.width(), self.wanted_height())
 
     def _apply_tab_mode(self) -> None:
         """Simple hides the Advanced-only sections. Both tabs share the same
@@ -1179,8 +1139,6 @@ class PlayblastTool(*_TOOL_BASES):
         if need != getattr(self, "_locked_w", 0):
             self._locked_w = need
             self.setFixedWidth(need)
-            if getattr(self, "_sized", False):      # a later growth, after the first fit
-                self._resize_workspace_control(width=need)
 
     def wanted_height(self) -> int:
         """Tall enough to show the whole tab, capped to 90% of the screen."""
@@ -1193,30 +1151,10 @@ class PlayblastTool(*_TOOL_BASES):
         return min(want, int(screen.height() * 0.9))
 
     def fit_initial_size(self) -> None:
-        """Size the tool and its workspace control together, once Maya has
-        wrapped the widget: the full tab height (so the bottom is never cut
-        off) and the locked width (so the wrapper is never wider than the
-        tool)."""
+        """Size the window: the locked width and the full tab height (so the
+        bottom is never cut off)."""
         self._lock_width()
-        h = self.wanted_height()
-        self.resize(self.width(), h)
-        self._sized = True
-        self._resize_workspace_control(width=self._locked_w, height=h)
-
-    def _resize_workspace_control(self, width: Optional[int] = None,
-                                  height: Optional[int] = None) -> None:
-        try:
-            import maya.cmds as cmds
-            ctrl = "fxBlastWorkspaceControl"
-            if not cmds.workspaceControl(ctrl, query=True, exists=True):
-                return
-            if width is not None:
-                cmds.workspaceControl(ctrl, edit=True, widthProperty="fixed",
-                                      resizeWidth=width)
-            if height is not None:
-                cmds.workspaceControl(ctrl, edit=True, resizeHeight=height)
-        except Exception:
-            pass
+        self.resize(self._locked_w, self.wanted_height())
 
     def _set_context_bar(self, t) -> None:
         def crumb(label: str, value: str) -> str:
@@ -2188,7 +2126,7 @@ class PlayblastTool(*_TOOL_BASES):
         if self._rg_update_pending:
             return
         self._rg_update_pending = True
-        QTimer.singleShot(50, self._apply_render_res_change)
+        _later(50, self, self._apply_render_res_change)
 
     def _apply_render_res_change(self) -> None:
         self._rg_update_pending = False
@@ -2728,7 +2666,7 @@ class PlayblastTool(*_TOOL_BASES):
         )
         self._begin_busy(); self._movies = []
         self._set_status(f"Stepping {len(jobs)} layers through {panel}...")
-        QTimer.singleShot(0, self._layer_step_switch)
+        _later(0, self, self._layer_step_switch)
 
     def _layer_step_switch(self) -> None:
         lb = self._lb
@@ -2745,8 +2683,8 @@ class PlayblastTool(*_TOOL_BASES):
         except Exception as exc:
             lb["errors"].append(f"{layer}: could not switch ({exc})")
             lb["i"] += 1
-            QTimer.singleShot(0, self._layer_step_switch); return
-        QTimer.singleShot(int(lb["settle"] * 1000), self._layer_step_blast)
+            _later(0, self, self._layer_step_switch); return
+        _later(int(lb["settle"] * 1000), self, self._layer_step_blast)
 
     def _layer_step_blast(self) -> None:
         lb = self._lb
@@ -2769,7 +2707,7 @@ class PlayblastTool(*_TOOL_BASES):
         except Exception as exc:
             lb["errors"].append(f"{layer}: {exc}")
         lb["i"] += 1
-        QTimer.singleShot(50, self._layer_step_switch)
+        _later(50, self, self._layer_step_switch)
 
     def _layer_finish(self) -> None:
         lb = self._lb
@@ -3085,72 +3023,6 @@ class PlayblastTool(*_TOOL_BASES):
         except Exception:
             pass
 
-    def _undock(self) -> None:
-        """Float fxBlast back out as a standalone window."""
-        try:
-            import maya.cmds as cmds
-            ctrl = self.objectName() + "WorkspaceControl"
-            if cmds.workspaceControl(ctrl, query=True, exists=True):
-                cmds.workspaceControl(ctrl, edit=True, floating=True)
-                self._set_status("")
-                QTimer.singleShot(0, self.fit_initial_size)
-        except Exception as exc:
-            self._set_status(f"Undock error: {exc}", error=True)
-
-    def _dock_to_right(self) -> None:
-        """
-        Dock fxBlast as a tab inside Maya's right-side panel area.
-        Uses tabToControl so no existing panels are displaced.
-        """
-        try:
-            import maya.cmds as cmds
-
-            # Workspace control name = objectName + "WorkspaceControl"
-            ctrl = self.objectName() + "WorkspaceControl"
-
-            if not cmds.workspaceControl(ctrl, query=True, exists=True):
-                # Fall back: search all controls for anything fxBlast-related
-                all_wc = cmds.lsUI(type="workspaceControl") or []
-                for wc in all_wc:
-                    if "fxblast" in wc.lower() or "playblast" in wc.lower():
-                        ctrl = wc
-                        break
-                else:
-                    short = ", ".join(all_wc[:8]) or "none"
-                    self._set_status(
-                        f"Could not find workspace control.  Found: {short}",
-                        error=True
-                    )
-                    return
-
-            # tabToControl inserts fxBlast as a tab inside an existing panel --
-            # nothing is pushed or displaced.
-            docked = False
-            for target in ("AttributeEditor", "ChannelBoxLayerEditor", "outlinerPanel1"):
-                try:
-                    if cmds.workspaceControl(target, query=True, exists=True):
-                        cmds.workspaceControl(ctrl, edit=True,
-                                              tabToControl=(target, -1))
-                        docked = True
-                        break
-                except Exception:
-                    continue
-
-            if not docked:
-                cmds.workspaceControl(ctrl, edit=True, floating=False)
-
-            # Defer restore so Maya finishes the tab layout before raising it
-            def _raise(c=ctrl):
-                try:
-                    cmds.workspaceControl(c, edit=True, restore=True, visible=True)
-                except Exception:
-                    pass
-            cmds.evalDeferred(_raise)
-            self._set_status("")
-
-        except Exception as exc:
-            self._set_status(f"Dock error: {exc}", error=True)
-
     def _set_status_dot(self, colour: str) -> None:
         dot = getattr(self, "_status_dot", None)
         if dot is not None:
@@ -3162,7 +3034,7 @@ class PlayblastTool(*_TOOL_BASES):
         self._status_lbl.setText(message)
         self._set_status_dot(colour if message else _C_DIM)
         if not error:
-            QTimer.singleShot(7000, self._clear_status)
+            _later(7000, self, self._clear_status)
 
     def _clear_status(self) -> None:
         self._status_lbl.setText("")
