@@ -673,9 +673,9 @@ class PlayblastTool(*_TOOL_BASES):
             for kwargs in (dict(width=width, height=height, widthSizingProperty="fixed"),
                            dict(width=width, height=height), {}):
                 try:
-                    # retain=False: Maya must not save this control in its layouts,
-                    # or it restores an empty grey copy on the next start
-                    inst.show(dockable=True, floating=True, retain=False, **kwargs)
+                    # Do not pass retain=False: Maya then leaves the widget as a
+                    # parentless top-level window, outside its workspace control
+                    inst.show(dockable=True, floating=True, **kwargs)
                     break
                 except TypeError:
                     continue
