@@ -673,7 +673,9 @@ class PlayblastTool(*_TOOL_BASES):
             for kwargs in (dict(width=width, height=height, widthSizingProperty="fixed"),
                            dict(width=width, height=height), {}):
                 try:
-                    inst.show(dockable=True, floating=True, **kwargs)
+                    # retain=False: Maya must not save this control in its layouts,
+                    # or it restores an empty grey copy on the next start
+                    inst.show(dockable=True, floating=True, retain=False, **kwargs)
                     break
                 except TypeError:
                     continue

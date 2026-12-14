@@ -38,3 +38,22 @@ def register_shelf_button():
 
 
 maya.utils.executeDeferred(register_shelf_button)
+
+
+def remove_restored_blast_control():
+    """Maya may restore an empty fxBlast window from a saved layout (older
+    versions kept it in the layout). Delete it; fxBlast builds its own."""
+    try:
+        import maya.cmds as cmds
+        ctrl = "fxBlastWorkspaceControl"
+        if cmds.workspaceControl(ctrl, query=True, exists=True):
+            cmds.deleteUI(ctrl)
+            try:
+                cmds.workspaceControlState(ctrl, remove=True)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+maya.utils.executeDeferred(remove_restored_blast_control)
