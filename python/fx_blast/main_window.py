@@ -517,14 +517,47 @@ class _ResolutionDialog(QDialog):
 _active_loaders: list = []      # keeps a running thread alive if the window closes first
 
 
+_LOADING_STYLE = (f"background-color:{_C_PANEL}; color:{_C_VALUE}; font-size:13px;"
+                  f"border:1px solid {_C_DIM}; padding:18px 28px;")
+
+
+def _loading_html(dots: int) -> str:
+    return ("fxBlast is loading" + "." * (dots + 1) +
+            f"<br><span style='font-size:11px; color:{_C_DIM};'>"
+            "The first launch takes a few seconds (rez).</span>")
+
+
+class _LoadingOverlay(QLabel):
+    """Covers the tool window while the first refresh waits for rez."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet(_LOADING_STYLE)
+        self._dots = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._tick()
+        self._timer.start(400)
+        self.setGeometry(parent.rect())
+        self.raise_()
+        self.show()
+
+    def _tick(self) -> None:
+        self._dots = (self._dots + 1) % 4
+        self.setText(_loading_html(self._dots))
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+
 class _Splash(QLabel):
     """Small frameless "loading" box, shown before the window is built."""
 
     def __init__(self) -> None:
         super().__init__(None, Qt.SplashScreen | Qt.WindowStaysOnTopHint)
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet(f"background-color:{_C_PANEL}; color:{_C_VALUE}; font-size:13px;"
-                           f"border:1px solid {_C_DIM}; padding:18px 28px;")
+        self.setStyleSheet(_LOADING_STYLE)
         self._dots = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -537,10 +570,7 @@ class _Splash(QLabel):
 
     def _tick(self) -> None:
         self._dots = (self._dots + 1) % 4
-        self.setText(
-            "fxBlast is loading" + "." * (self._dots + 1) +
-            f"<br><span style='font-size:11px; color:{_C_DIM};'>"
-            "The first launch takes a few seconds (rez).</span>")
+        self.setText(_loading_html(self._dots))
         self.adjustSize()
         host = _maya_main_window()
         area = host.geometry() if host is not None else QApplication.primaryScreen().geometry()
@@ -573,6 +603,7 @@ class PlayblastTool(QWidget):
 
     _launching: bool = False
     _splash: Optional[_Splash] = None
+    _overlay: Optional[_LoadingOverlay] = None
     _LEGACY_CTRL = "fxBlastWorkspaceControl"    # from older dockable versions / saved layouts
 
     @classmethod
@@ -636,8 +667,9 @@ class PlayblastTool(QWidget):
             inst = cls(_maya_main_window())
             cls._instance = inst
             inst.show()
+            cls._close_splash()             # a cold start shows its own overlay in the window
             _later(0, inst, inst.fit_initial_size)
-            cls._launching = False          # the splash stays until the first refresh ends
+            cls._launching = False
         except Exception:
             cls._end_launch()
             raise
@@ -680,7 +712,7 @@ class PlayblastTool(QWidget):
 
     def _start_first_refresh(self) -> None:
         """Read the scene now, or -- when the pipeline paths need rez -- read
-        them in a thread first. The launch splash closes when this is done."""
+        them in a thread first, with a loading overlay on the window."""
         from .maya_bridge import pipeline_paths_cold
         if not pipeline_paths_cold():
             try:
@@ -689,6 +721,7 @@ class PlayblastTool(QWidget):
                 PlayblastTool._close_splash()
             return
 
+        self._overlay = _LoadingOverlay(self)
         loader = _PathsLoader()
         _active_loaders.append(loader)
         loader.finished.connect(lambda l=loader: _active_loaders.remove(l))
@@ -696,13 +729,26 @@ class PlayblastTool(QWidget):
         loader.start()
 
     def _finish_first_refresh(self) -> None:
-        if PlayblastTool._instance is not self:
-            return      # window closed while the paths loaded: the splash may be a newer launch's
         try:
+            self._remove_overlay()
+            if PlayblastTool._instance is not self:
+                return      # window closed while the paths loaded
             self._refresh_scene()
             self.fit_initial_size()     # breadcrumb and banner can change the size
         finally:
-            PlayblastTool._close_splash()
+            self._remove_overlay()
+
+    def _remove_overlay(self) -> None:
+        ov, self._overlay = self._overlay, None
+        if ov is not None:
+            ov.stop()
+            ov.hide()
+            ov.deleteLater()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._overlay is not None:
+            self._overlay.setGeometry(self.rect())
 
     def closeEvent(self, event):
         if self._busy:              # a blast runs on timers: let it finish or be stopped first
@@ -712,6 +758,8 @@ class PlayblastTool(QWidget):
         if PlayblastTool._instance is self:     # a late close of an old window must not clear the live one
             PlayblastTool._instance = None
         PlayblastTool._close_splash()
+        if self._overlay is not None:
+            self._overlay.stop()
         try:
             self._end_burn_preview()
         except Exception:
