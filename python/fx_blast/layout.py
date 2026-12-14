@@ -4,7 +4,7 @@ layout.py -- where a scene's playblasts go: frames, movies, metadata.
 The pipeline owns the folder and file names. Its library (fx_context_utils)
 needs a newer Python than Maya 2022 has, so it runs in its own rez
 environment (pipeline_paths_worker.py) once per launch context. The worker
-resolves each path with marker values (component FXBCOMP, version v987,
+resolves each path with marker values (component fxbComp, version v987,
 frame 7); here the markers are swapped for the real values, so one call
 gives every camera and version.
 
@@ -27,7 +27,7 @@ import shutil
 import subprocess
 from typing import Optional
 
-COMP  = "FXBCOMP"
+COMP  = "fxbComp"
 VER   = "v987"
 VER_N = 987
 FRAME = 7
