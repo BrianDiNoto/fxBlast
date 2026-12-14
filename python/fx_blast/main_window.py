@@ -657,10 +657,15 @@ class PlayblastTool(*_TOOL_BASES):
                     raise RuntimeError(f"Maya did not remove the old {cls._CTRL}.")
                 QTimer.singleShot(100, lambda: cls._build(tries + 1))
                 return
-            # Close every old fxBlast window, including orphans Maya never wrapped
+            # Close every old fxBlast window, including orphans Maya never wrapped.
+            # Clear each one's name first: show() finds the widget to wrap by
+            # object name (MQtUtil.findControl), and an old window that is only
+            # waiting for deleteLater() would be wrapped instead of the new one,
+            # leaving an empty grey control and a loose window.
             for w in list(QApplication.allWidgets()):
                 if isinstance(w, cls):
                     try:
+                        w.setObjectName("")
                         w.close()
                         w.deleteLater()
                     except Exception:
@@ -681,6 +686,8 @@ class PlayblastTool(*_TOOL_BASES):
                     continue
             else:
                 inst.show()
+            if inst.parent() is None:
+                print(f"[fxBlast] warning: Maya did not put the window in {cls._CTRL}")
             # One sizing step, after Maya has wrapped the widget in its control
             QTimer.singleShot(0, inst.fit_initial_size)
             cls._launching = False          # the splash stays until the first refresh ends
