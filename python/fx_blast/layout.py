@@ -11,9 +11,13 @@ gives every camera and version.
 Scenes the pipeline context doesn't describe (opened from another task, or
 Off Pipe) use a local copy of the same structure ("mirror").
 
-    frames  <renders>/<component>/<version>/<ext>/<prefix>_<component>_<version>.####.<ext>
-    movie   <renders>/<component>/<version>/mov/<prefix>_<component>_<version>_rgb_<res>_<codec>.mov
-    meta    <renders>/<component>/<version>/fxblast.json
+    frames  <renders>/<folder>/<version>/<ext>/<prefix>_<component>_<version>.####.<ext>
+    movie   <renders>/<folder>/<version>/mov/<prefix>_<component>_<version>_rgb_<res>_<codec>.mov
+    meta    <renders>/<folder>/<version>/fxblast.json
+
+<folder> and <component> are the same name, except with Workfile naming: the
+folder is then the whole workfile name (no version) and the files keep the
+shorter component name (see Component).
 
 No Maya imports -- pure Python.
 """
@@ -60,6 +64,18 @@ def _norm(path: str) -> str:
     return path.replace("\\", "/")
 
 
+class Component(str):
+    """A blast name. The str value is the blast FOLDER; `.file` is the part
+    used inside file names. They differ only with Workfile naming. Pass it to
+    the OutputLayout path methods as is -- rebuilding it as a plain str drops
+    `.file`."""
+
+    def __new__(cls, folder: str, file: Optional[str] = None):
+        self = super().__new__(cls, folder)
+        self.file = folder if file is None else file
+        return self
+
+
 class OutputLayout:
     """Paths for one scene. `frames` maps ext -> template, `movies` maps
     codec -> template; both contain the COMP / VER / frame markers."""
@@ -81,25 +97,36 @@ class OutputLayout:
     # ── names ────────────────────────────────────────────────────────────────
 
     def component(self, camera: str, layer: Optional[str] = None,
-                  by_workfile: bool = False, multi: bool = False) -> str:
-        """<camera>_<descriptor>[_<layer>] -- camera casing kept.
+                  by_workfile: bool = False, multi: bool = False) -> Component:
+        """Folder and file name part of a blast. Camera casing kept.
 
-        by_workfile: <descriptor> alone, or <descriptor>_<camera>[_<layer>]
-        when the blast has several cameras or layers (`multi`), so names
-        never collide. Without a descriptor it falls back to camera naming."""
+        Camera naming: <camera>_<descriptor>[_<layer>] for both.
+        by_workfile: the folder is the whole workfile name without version
+        (scene_key); the file part is the <descriptor>. With several cameras
+        or layers (`multi`) both get _<camera>[_<layer>] added, so names never
+        collide. Without a descriptor it falls back to camera naming."""
         if by_workfile and self.descriptor:
             if not multi:
-                return self.descriptor
-            parts = [self.descriptor, camera]
-        else:
-            parts = [camera] + ([self.descriptor] if self.descriptor else [])
+                return Component(self.scene_key, self.descriptor)
+            extra = [camera] + ([layer] if layer else [])
+            return Component("_".join([self.scene_key] + extra),
+                             "_".join([self.descriptor] + extra))
+        parts = [camera] + ([self.descriptor] if self.descriptor else [])
         if layer:
             parts.append(layer)
-        return "_".join(parts)
+        return Component("_".join(parts))
 
     @staticmethod
     def _fill(template: str, comp: str, version: str) -> str:
-        return template.replace(COMP, comp).replace(VER, version)
+        """The first COMP is the blast folder, any later one is in the file
+        name (they differ when `comp` is a Component with another file part)."""
+        file_part = getattr(comp, "file", comp)
+        if file_part != comp:
+            head, _, tail = template.partition(COMP)
+            template = head + str(comp) + tail.replace(COMP, file_part)
+        else:
+            template = template.replace(COMP, comp)
+        return template.replace(VER, version)
 
     # ── paths ────────────────────────────────────────────────────────────────
 
