@@ -230,6 +230,16 @@ def get_frame_range() -> tuple[int, int]:
     )
 
 
+def set_frame_range(start: int, end: int) -> None:
+    """Set the timeline's playback range; widen the animation range if
+    the new range goes past it."""
+    ast = cmds.playbackOptions(query=True, animationStartTime=True)
+    aet = cmds.playbackOptions(query=True, animationEndTime=True)
+    cmds.playbackOptions(animationStartTime=min(ast, start),
+                         animationEndTime=max(aet, end),
+                         minTime=start, maxTime=end)
+
+
 def get_camera_key_range(cam: dict) -> Optional[tuple[int, int]]:
     """First and last key on the camera, its shape and its parent
     transforms; None if none of them has keys."""

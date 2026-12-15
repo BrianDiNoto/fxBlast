@@ -1245,6 +1245,8 @@ class PlayblastTool(QWidget):
         fr_btn.setMaximumHeight(24); fr_btn.clicked.connect(self._refresh_frame_range)
         self._start_spin.valueChanged.connect(self._update_hero_sub)
         self._end_spin.valueChanged.connect(self._update_hero_sub)
+        self._start_spin.editingFinished.connect(self._push_range_to_scene)
+        self._end_spin.editingFinished.connect(self._push_range_to_scene)
         row.addWidget(self._start_spin); row.addWidget(_lbl("to"))
         cam_btn = QPushButton("From camera"); cam_btn.setStyleSheet(_S_REFRESH)
         cam_btn.setMaximumHeight(24); cam_btn.clicked.connect(self._frame_range_from_camera)
@@ -1936,7 +1938,21 @@ class PlayblastTool(QWidget):
         if rng is None:
             self._set_status(f"{cam['label']} has no keyframes", error=True); return
         self._start_spin.setValue(rng[0]); self._end_spin.setValue(rng[1])
-        self._set_status(f"Frame range from {cam['label']} keyframes: {rng[0]}-{rng[1]}")
+        if self._push_range_to_scene():
+            self._set_status(f"Frame range from {cam['label']} keyframes: {rng[0]}-{rng[1]}")
+
+    def _push_range_to_scene(self) -> bool:
+        """Copy the frame range to Maya's timeline."""
+        s, e = self._start_spin.value(), self._end_spin.value()
+        if s > e:
+            self._set_status("Start frame is after end frame", error=True); return False
+        try:
+            from .maya_bridge import get_frame_range, set_frame_range
+            if get_frame_range() != (s, e):
+                set_frame_range(s, e)
+        except Exception as exc:
+            self._set_status(f"Could not set the timeline: {exc}", error=True); return False
+        return True
 
     def _refresh_cameras(self) -> None:
         if self._tokens is None: return
