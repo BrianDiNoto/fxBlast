@@ -4,6 +4,7 @@ maya_bridge.py — Maya-specific DCC interface for the Playblast Tool.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import struct
@@ -227,6 +228,22 @@ def get_frame_range() -> tuple[int, int]:
         int(cmds.playbackOptions(query=True, minTime=True)),
         int(cmds.playbackOptions(query=True, maxTime=True)),
     )
+
+
+def get_camera_key_range(cam: dict) -> Optional[tuple[int, int]]:
+    """First and last key on the camera, its shape and its parent
+    transforms; None if none of them has keys."""
+    full  = (cmds.ls(cam["transform"], long=True) or [cam["transform"]])[0]
+    parts = full.split("|")
+    nodes = ["|".join(parts[:i]) for i in range(2, len(parts) + 1)]
+    nodes += cmds.listRelatives(full, shapes=True, type="camera", fullPath=True) or []
+    nodes = [n for n in nodes if cmds.objExists(n)]
+    if not nodes:                   # keyframe() with no nodes reads the selection
+        return None
+    times = cmds.keyframe(nodes, query=True, timeChange=True) or []
+    if not times:
+        return None
+    return math.floor(min(times)), math.ceil(max(times))   # cover sub-frame keys
 
 
 def get_fps() -> float:

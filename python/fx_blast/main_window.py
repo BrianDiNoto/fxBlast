@@ -1246,7 +1246,11 @@ class PlayblastTool(QWidget):
         self._start_spin.valueChanged.connect(self._update_hero_sub)
         self._end_spin.valueChanged.connect(self._update_hero_sub)
         row.addWidget(self._start_spin); row.addWidget(_lbl("to"))
+        cam_btn = QPushButton("From camera"); cam_btn.setStyleSheet(_S_REFRESH)
+        cam_btn.setMaximumHeight(24); cam_btn.clicked.connect(self._frame_range_from_camera)
+        cam_btn.setToolTip("First and last keyframe of the camera (and its parents)")
         row.addWidget(self._end_spin); row.addSpacing(6); row.addWidget(fr_btn)
+        row.addWidget(cam_btn)
 
         # Anamorphic on the same line, with clear space before it
         row.addSpacing(28)
@@ -1471,10 +1475,10 @@ class PlayblastTool(QWidget):
         lbl.setStyleSheet(f"font-size:13px; font-weight:bold; color:{_C_VALUE};")
         row.addWidget(lbl)
         self._name_group = QButtonGroup(self)
-        for k, (label, tip) in enumerate((
-                ("Camera", "<camera>_<workfile>"),
-                ("Workfile", "<workfile>; with several cameras or layers: "
-                             "<workfile>_<camera>[_<layer>]"))):
+        for k, label, tip in (                  # id 0 = Camera, 1 = Workfile
+                (1, "Workfile", "<workfile>; with several cameras or layers: "
+                                "<workfile>_<camera>[_<layer>]"),
+                (0, "Camera", "<camera>_<workfile>")):
             rb = QRadioButton(label)
             rb.setStyleSheet(f"font-size:13px; color:{_C_VALUE};")
             rb.setToolTip(tip)
@@ -1918,6 +1922,21 @@ class PlayblastTool(QWidget):
             s, e = get_frame_range()
             self._start_spin.setValue(s); self._end_spin.setValue(e)
         except Exception: pass
+
+    def _frame_range_from_camera(self) -> None:
+        cams = self._blast_cameras()
+        if not cams:
+            self._set_status("No camera to read keyframes from", error=True); return
+        cam = cams[0]
+        try:
+            from .maya_bridge import get_camera_key_range
+            rng = get_camera_key_range(cam)
+        except Exception as exc:
+            self._set_status(f"Could not read camera keys: {exc}", error=True); return
+        if rng is None:
+            self._set_status(f"{cam['label']} has no keyframes", error=True); return
+        self._start_spin.setValue(rng[0]); self._end_spin.setValue(rng[1])
+        self._set_status(f"Frame range from {cam['label']} keyframes: {rng[0]}-{rng[1]}")
 
     def _refresh_cameras(self) -> None:
         if self._tokens is None: return
