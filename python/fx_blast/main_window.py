@@ -1128,8 +1128,7 @@ class PlayblastTool(QWidget):
 
     def _begin_busy(self) -> None:
         self._end_burn_preview()      # the blast paints its own burn-in
-        self._set_vp2_aa(self._aa_chk.isChecked())   # AA on by default, every tab
-        self._set_vp2("multiSampleCount", self._aa_samples.currentData())
+        self._apply_aa()
         self._busy, self._stop_requested = True, False
         self._hero_btn.setEnabled(True)
         self._hero_btn.setToolTip("Stops before the next camera or layer, and cancels "
@@ -1871,6 +1870,7 @@ class PlayblastTool(QWidget):
     # ══════════════════════════════════════════════════════════════════════════
 
     def _refresh_scene(self) -> None:
+        self._apply_aa()        # viewport matches the AA option from the start
         manual = self._is_manual()
         if manual:
             self._update_project_box()
@@ -3030,13 +3030,18 @@ class PlayblastTool(QWidget):
             attr = _VP2_ATTRS.get(key)
             if attr:
                 cmds.setAttr(attr, value)
-        except Exception:
-            pass
+        except Exception as exc:
+            self._set_status(f"Could not set viewport {key}: {exc}", error=True)
 
     def _set_vp2_aa(self, enabled: bool) -> None:
         """AA needs two attrs set together."""
         self._set_vp2("msaa",   enabled)
         self._set_vp2("lineAA", enabled)
+
+    def _apply_aa(self) -> None:
+        """Send the Anti-Aliasing option (on, 16x by default) to the viewport."""
+        self._set_vp2_aa(self._aa_chk.isChecked())
+        self._set_vp2("multiSampleCount", self._aa_samples.currentData())
 
     def _apply_dof_to_cameras(self, enabled: bool) -> None:
         """Enable/disable depthOfField on all checked cameras immediately."""
