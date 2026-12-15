@@ -1128,6 +1128,8 @@ class PlayblastTool(QWidget):
 
     def _begin_busy(self) -> None:
         self._end_burn_preview()      # the blast paints its own burn-in
+        self._set_vp2_aa(self._aa_chk.isChecked())   # AA on by default, every tab
+        self._set_vp2("multiSampleCount", self._aa_samples.currentData())
         self._busy, self._stop_requested = True, False
         self._hero_btn.setEnabled(True)
         self._hero_btn.setToolTip("Stops before the next camera or layer, and cancels "
@@ -1587,7 +1589,7 @@ class PlayblastTool(QWidget):
         body_layout.addWidget(ssao_w)
 
         # ── Anti-Aliasing ─────────────────────────────────────────────────────
-        self._aa_chk = _chk("Anti-Aliasing")
+        self._aa_chk = _chk("Anti-Aliasing", True)
         body_layout.addWidget(self._aa_chk)
 
         aa_row = QHBoxLayout(); aa_row.setContentsMargins(20, 0, 0, 0); aa_row.setSpacing(8)
@@ -1596,7 +1598,7 @@ class PlayblastTool(QWidget):
         self._aa_samples.setMaximumWidth(70); self._aa_samples.setStyleSheet("font-size:11px;")
         for s in [2, 4, 8, 16]:
             self._aa_samples.addItem(f"{s}x", userData=s)
-        self._aa_samples.setCurrentIndex(1)   # default 4x
+        self._aa_samples.setCurrentIndex(3)   # default 16x; applied at each blast
         aa_lbl = QLabel("Samples:"); aa_lbl.setStyleSheet(f"font-size:11px; color:{_C_LABEL};")
         aa_row.itemAt(0).widget().setStyleSheet(f"font-size:11px; color:{_C_LABEL};")
         aa_row.addWidget(self._aa_samples); aa_row.addStretch()
@@ -1780,11 +1782,7 @@ class PlayblastTool(QWidget):
             self._ssao_radius.setValue(s.get("ssaoRadius", 2.0))
             self._ssao_filter.setValue(int(s.get("ssaoFilterRadius", 16)))
             self._ssao_samples.setValue(int(s.get("ssaoSamples", 16)))
-            # AA samples
-            sample_map = {2: 0, 4: 1, 8: 2, 16: 3}
-            self._aa_samples.setCurrentIndex(
-                sample_map.get(int(s.get("multiSampleCount", 4)), 1)
-            )
+            # AA is not read back: fxBlast's setting is applied at each blast
         except Exception:
             pass
 
