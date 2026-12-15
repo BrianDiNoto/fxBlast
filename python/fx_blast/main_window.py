@@ -211,28 +211,36 @@ _S_CAM_FRAME = """
         border-radius: 3px; background: rgba(0,0,0,0.15);
     }
 """
-# Styled checkboxes — white indicator when checked, green text for selected camera
+# Every on/off control is a round button: white = on, faint outline always
+# visible. Format with w=<widget class>.
+_S_ROUND_INDICATOR = """
+    {w}::indicator {{
+        width: 12px; height: 12px; border-radius: 7px;
+        border: 1px solid rgba(255,255,255,0.35);
+        background: rgba(255,255,255,0.04);
+    }}
+    {w}::indicator:unchecked:hover {{
+        background: rgba(255,255,255,0.12);
+        border-color: rgba(255,255,255,0.55);
+    }}
+    {w}::indicator:checked {{
+        background: rgba(255,255,255,0.90);
+        border-color: rgba(255,255,255,0.70);
+        image: none;
+    }}
+    {w}::indicator:disabled {{
+        background: transparent; border-color: rgba(255,255,255,0.15);
+    }}
+    {w}::indicator:checked:disabled {{ background: rgba(255,255,255,0.35); }}
+"""
+# Camera / layer lists -- green text for checked items
 _S_CAM_LIST = f"""
     QListWidget {{
         font-size: 12px; border: none; background: transparent;
     }}
     QListWidget::item {{ padding: 2px 0; color: {_C_VALUE}; }}
     QListWidget::item:selected {{ background: transparent; }}
-    QListWidget::indicator {{
-        width: 13px; height: 13px;
-        border: 1px solid rgba(255,255,255,0.28);
-        border-radius: 2px;
-        background: rgba(255,255,255,0.05);
-    }}
-    QListWidget::indicator:checked {{
-        background: rgba(255,255,255,0.88);
-        border-color: rgba(255,255,255,0.70);
-        image: none;
-    }}
-    QListWidget::indicator:unchecked:hover {{
-        background: rgba(255,255,255,0.12);
-        border-color: rgba(255,255,255,0.50);
-    }}
+{_S_ROUND_INDICATOR.format(w="QListWidget")}
 """
 _C_CAM_CHECKED   = "#7ab87a"   # green text for checked cameras
 _C_CAM_UNCHECKED = _C_VALUE    # normal text for unchecked
@@ -276,6 +284,8 @@ _S_ROOT = f"""
     QScrollArea {{ background: transparent; border: none; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QToolTip {{ background: #444444; color: #eeeeee; border: none; padding: 4px 8px; }}
+{_S_ROUND_INDICATOR.format(w="QCheckBox")}
+{_S_ROUND_INDICATOR.format(w="QRadioButton")}
 """
 
 _COLOR_CURRENT = QColor("#334d33")
