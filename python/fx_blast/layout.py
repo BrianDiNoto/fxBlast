@@ -11,9 +11,12 @@ gives every camera and version.
 Scenes the pipeline context doesn't describe (opened from another task, or
 Off Pipe) use a local copy of the same structure ("mirror").
 
-    frames  <renders>/<component>/<version>/<ext>/<prefix>_<component>_<version>.####.<ext>
-    movie   <renders>/<component>/<version>/mov/<prefix>_<component>_<version>_rgb_<res>_<codec>.mov
-    meta    <renders>/<component>/<version>/fxblast.json
+    frames  <renders>/<component>/pblast/<version>/<ext>/<prefix>_<component>_<version>.####.<ext>
+    movie   <renders>/<component>/pblast/<version>/mov/<prefix>_<component>_<version>_rgb_<res>_<codec>.mov
+    meta    <renders>/<component>/pblast/<version>/fxblast.json
+
+The pipeline's templates have no "pblast" level: fxBlast adds it, to keep
+playblasts apart from renders of the same component.
 
 No Maya imports -- pure Python.
 """
@@ -37,6 +40,7 @@ RES_MARK = "hd"                 # resolution the worker resolves movies with
 MOVIE_CODECS = ("h264", "apr", "aprx")
 FRAME_EXTS   = ("jpg", "png")
 META_NAME    = "fxblast.json"
+PBLAST       = "pblast"         # folder between the component and the version
 
 # Best guess at the pipeline's resolution codes. Sizes not listed here are
 # left out of the movie name (the pipeline has no code for them).
@@ -60,14 +64,22 @@ def _norm(path: str) -> str:
     return path.replace("\\", "/")
 
 
+def _add_pblast(template: str) -> str:
+    """<component>/<version>/ -> <component>/pblast/<version>/"""
+    mark = f"/{COMP}/{VER}/"
+    if mark not in template:
+        raise LayoutError(f"Unexpected path template from the pipeline:\n\n{template}")
+    return template.replace(mark, f"/{COMP}/{PBLAST}/{VER}/", 1)
+
+
 class OutputLayout:
     """Paths for one scene. `frames` maps ext -> template, `movies` maps
     codec -> template; both contain the COMP / VER / frame markers."""
 
     def __init__(self, frames: dict, movies: dict, renders_root: str,
                  scene_key: str, descriptor: str, source: str) -> None:
-        self.frames       = {k: _norm(v) for k, v in frames.items()}
-        self.movies       = {k: _norm(v) for k, v in movies.items()}
+        self.frames       = {k: _add_pblast(_norm(v)) for k, v in frames.items()}
+        self.movies       = {k: _add_pblast(_norm(v)) for k, v in movies.items()}
         self.renders_root = os.path.normpath(renders_root)
         self.scene_key    = scene_key        # which scene a blast belongs to
         self.descriptor   = descriptor       # the workfile's part of the component
@@ -148,7 +160,7 @@ class OutputLayout:
         except OSError:
             return found
         for comp in comps:
-            comp_dir = os.path.join(root, comp)
+            comp_dir = os.path.join(root, comp, PBLAST)
             try:
                 versions = [v for v in os.listdir(comp_dir) if re.fullmatch(r"v\d+", v)]
             except OSError:
