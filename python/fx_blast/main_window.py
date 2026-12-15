@@ -1466,7 +1466,7 @@ class PlayblastTool(QWidget):
             self._update_output_preview()
 
     def _build_name_by_row(self) -> QWidget:
-        """Name by: camera (default) or the workfile's name. Sits right above
+        """Name by: the workfile's name (default) or camera. Sits right above
         the Playblast button, in larger text than the Format rows."""
         w = QWidget()
         row = QHBoxLayout(w)
@@ -1482,7 +1482,7 @@ class PlayblastTool(QWidget):
             rb = QRadioButton(label)
             rb.setStyleSheet(f"font-size:13px; color:{_C_VALUE};")
             rb.setToolTip(tip)
-            rb.setChecked(k == 0)
+            rb.setChecked(k == 1)
             self._name_group.addButton(rb, k)
             rb.toggled.connect(self._update_output_preview)
             row.addWidget(rb)
