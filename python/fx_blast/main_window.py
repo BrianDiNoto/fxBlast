@@ -1473,9 +1473,8 @@ class PlayblastTool(QWidget):
         self._name_group = QButtonGroup(self)
         for k, (label, tip) in enumerate((
                 ("Camera", "<camera>_<workfile>"),
-                ("Workfile", "Folder: the whole workfile name (no version); with several "
-                             "cameras or layers: <workfile>_<camera>[_<layer>].\n"
-                             "Files keep the workfile name: <workfile>_<version>.####.<ext>"))):
+                ("Workfile", "<workfile>; with several cameras or layers: "
+                             "<workfile>_<camera>[_<layer>]"))):
             rb = QRadioButton(label)
             rb.setStyleSheet(f"font-size:13px; color:{_C_VALUE};")
             rb.setToolTip(tip)
