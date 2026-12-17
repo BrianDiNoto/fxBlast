@@ -484,8 +484,8 @@ def execute_playblast(
         Full stem path (no frame number, no extension) for the output frames,
         from the output layout. Required.
     panel : str, optional
-        Model panel to blast through. When None, the focused panel (or the
-        first model panel) is used, as before.
+        Model panel to blast through. When None, get_active_model_panel()
+        picks it; with no model panel at all, RuntimeError.
     offscreen : bool
         Offscreen playblast (default, as before). Render-layer stepping blasts
         onscreen through the viewport the artist is looking at.
@@ -508,15 +508,18 @@ def execute_playblast(
     ext         = FORMAT_EXTENSIONS.get(image_format, "jpg")
     compression = ext
 
-    if panel:
-        cmds.modelPanel(panel, edit=True, camera=camera)
-        cmds.setFocus(panel)
-    else:
-        _set_viewport_camera(camera)
+    # Set the camera on the viewport playblast records, and focus it so
+    # playblast uses that same viewport (otherwise it may use another panel
+    # with its own camera, e.g. persp).
+    panel = panel or get_active_model_panel()
+    if not panel:
+        raise RuntimeError("No viewport (model panel) to blast through.")
+    cmds.modelPanel(panel, edit=True, camera=camera)
+    cmds.setFocus(panel)
 
     # The burn-in only shows if the panel's own HUD display is on
     # (viewport menu Display > Heads Up Display). Turn it on, then restore.
-    hud_panel = panel or get_active_model_panel()
+    hud_panel = panel
     hud_was   = None
     if show_ornaments and hud_panel:
         try:
@@ -542,6 +545,7 @@ def execute_playblast(
             viewer         = False,
             showOrnaments  = show_ornaments,
             offScreen      = offscreen,
+            editorPanelName = panel,
         )
     finally:
         if hud_was is False:
@@ -759,14 +763,6 @@ def _read_null_terminated(fh) -> bytes:
 
 
 # ── Viewport / attribute helpers ───────────────────────────────────────────────
-
-def _set_viewport_camera(camera_transform: str) -> None:
-    panels  = cmds.getPanel(type="modelPanel") or []
-    focused = cmds.getPanel(withFocus=True)
-    target  = focused if focused in panels else (panels[0] if panels else None)
-    if target:
-        cmds.modelPanel(target, edit=True, camera=camera_transform)
-
 
 def _safe_get_attr(node: str, attr: str):
     try:
