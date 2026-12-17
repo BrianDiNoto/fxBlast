@@ -2274,9 +2274,44 @@ class PlayblastTool(QWidget):
         if play:
             menu.addAction("Play in RV").triggered.connect(lambda: self._launch_rv(play))
         menu.addAction("Open file location").triggered.connect(lambda: self._open_file_location(folder))
+        if item.parent() is None:
+            menu.addAction("Build Nuke contact sheet").triggered.connect(
+                lambda: self._build_nuke_sheet(name))
         menu.addSeparator()
         menu.addAction(f"Delete {name}...").triggered.connect(lambda: self._delete_blasts(name, dirs))
         menu.exec_(self._ver_tree.viewport().mapToGlobal(pos))
+
+    def _build_nuke_sheet(self, ver: str) -> None:
+        """A Nuke script laying out every camera of `ver` in a contact sheet."""
+        from . import nuke_sheet
+        lay = self._layout
+        if lay is None: return
+        prefix = nuke_sheet.prefix_of(next(iter(lay.frames.values())))
+        if not prefix:
+            self._set_status("Nuke contact sheet: only for pipeline scenes", error=True); return
+        try:
+            cams = []
+            for m in lay.scan().get(ver, []):
+                size = m.get("blast_size") or m.get("resolution")
+                if not (size and m.get("frame_range")):
+                    continue                # old or damaged fxblast.json
+                ext = FORMAT_EXTENSIONS.get(m.get("format", "jpg"), "jpg")
+                stem = lay.frames_stem(m["_component"], ver, ext)
+                if not _frames_in(os.path.dirname(stem)):
+                    continue                # movie-only blast: no frames to read
+                name = m.get("camera", m["_component"])
+                if m.get("layer"): name = f"{name}_{m['layer']}"
+                first, last = m["frame_range"]
+                cams.append(dict(name=name, ext=ext, first=first, last=last,
+                                 pattern=f"{stem}.{'#' * lay.padding}.{ext}",
+                                 size=tuple(size)))
+            if not cams:
+                self._set_status(f"Nuke contact sheet: {ver} has no frames on disk", error=True); return
+            path = nuke_sheet.write(cams, os.path.dirname(lay.renders_root), prefix)
+        except Exception as exc:
+            self._set_status(f"Nuke contact sheet failed: {exc}", error=True); return
+        print(f"[fxBlast] Nuke contact sheet: {path}")
+        self._set_status(f"Nuke contact sheet saved: {path}")
 
     def _delete_blasts(self, name: str, dirs: list) -> None:
         """Delete blast folders (frames, movie and metadata of each)."""

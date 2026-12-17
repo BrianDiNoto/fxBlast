@@ -6,5 +6,5 @@ All inter-module imports use relative paths so the package
 can be renamed or relocated without modifying module code.
 """
 
-__version__ = "3.14.2"
+__version__ = "3.15.0"
 __author__  = "VFX Pipeline"
