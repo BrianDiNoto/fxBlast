@@ -462,6 +462,9 @@ def _add_hud(
 
 # ── Playblast execution ────────────────────────────────────────────────────────
 
+_EXTRAS = ("cameras", "nurbsCurves", "joints")     # modelEditor show flags
+
+
 def execute_playblast(
     camera:                str,
     width:                 int,
@@ -474,6 +477,7 @@ def execute_playblast(
     output_path_override:  Optional[str] = None,
     panel:                 Optional[str] = None,
     offscreen:             bool          = True,
+    hide_extras:           bool          = False,
 ) -> str:
     """
     Execute a Maya playblast.
@@ -528,6 +532,16 @@ def execute_playblast(
         except Exception as exc:
             print(f"[fxBlast] burn-in: could not turn on HUD in {hud_panel}: {exc}")
 
+    # Hide cameras, curves and joints for the blast; restored below
+    shown = {}
+    if hide_extras:
+        for flag in _EXTRAS:
+            try:
+                shown[flag] = cmds.modelEditor(panel, query=True, **{flag: True})
+                cmds.modelEditor(panel, edit=True, **{flag: False})
+            except Exception as exc:
+                print(f"[fxBlast] could not hide {flag} in {panel}: {exc}")
+
     print(f"[fxBlast] playblast {blast_path}.####.{ext}  {start_frame}-{end_frame}  "
           f"{width}x{height}  panel={hud_panel}  ornaments={show_ornaments}")
     try:
@@ -550,6 +564,9 @@ def execute_playblast(
     finally:
         if hud_was is False:
             try: cmds.modelEditor(hud_panel, edit=True, hud=False)
+            except Exception: pass
+        for flag, was in shown.items():
+            try: cmds.modelEditor(panel, edit=True, **{flag: was})
             except Exception: pass
 
     return result_folder

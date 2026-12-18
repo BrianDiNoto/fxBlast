@@ -1587,6 +1587,13 @@ class PlayblastTool(QWidget):
         ssao_w = QWidget(); ssao_w.setLayout(ssao_row)
         body_layout.addWidget(ssao_w)
 
+        # ── Viewport clutter ──────────────────────────────────────────────────
+        self._hide_extras_chk = _chk(
+            "Hide cameras, curves and joints", True,
+            "Hidden in the blast only; the viewport is restored afterwards. "
+            "Image planes stay visible.")
+        body_layout.addWidget(self._hide_extras_chk)
+
         # ── Anti-Aliasing ─────────────────────────────────────────────────────
         self._aa_chk = _chk("Anti-Aliasing", True)
         body_layout.addWidget(self._aa_chk)
@@ -2410,6 +2417,7 @@ class PlayblastTool(QWidget):
             start   = self._start_spin.value(),
             end     = self._end_spin.value(),
             use_hud = self._hud_chk.isChecked(),
+            hide_extras = self._hide_extras_chk.isChecked(),
         )
 
     def _confirm_overwrite(self, folders: list[str]) -> bool:
@@ -2534,6 +2542,7 @@ class PlayblastTool(QWidget):
                 start_frame=s["start"], end_frame=s["end"],
                 output_path_override=frames_stem,
                 panel=panel, offscreen=offscreen,
+                hide_extras=s.get("hide_extras", False),
             )
         finally:
             if hud_snap:
