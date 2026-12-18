@@ -2307,7 +2307,8 @@ class PlayblastTool(QWidget):
                                  size=tuple(size)))
             if not cams:
                 self._set_status(f"Nuke contact sheet: {ver} has no frames on disk", error=True); return
-            path = nuke_sheet.write(cams, os.path.dirname(lay.renders_root), prefix)
+            name = f"{prefix}_{lay.descriptor}" if lay.descriptor else prefix   # + Scene Name
+            path = nuke_sheet.write(cams, os.path.dirname(lay.renders_root), name)
         except Exception as exc:
             self._set_status(f"Nuke contact sheet failed: {exc}", error=True); return
         print(f"[fxBlast] Nuke contact sheet: {path}")

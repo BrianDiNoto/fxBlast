@@ -31,7 +31,7 @@ Maya project instead.
    "Open folder" to jump to the files on disk.
 7. Right-click a version and choose "Build Nuke contact sheet" to lay out
    all its cameras in one Nuke script (white borders, FX Write node). It is
-   saved as `<task>\nuke\scripts\<show>_<type>_<asset>_<task>_v###.nk`, the
+   saved as `<task>\nuke\scripts\<show>_<type>_<asset>_<task>_<SceneName>_v###.nk`, the
    next free version. Open it in Nuke launched through rez.
 
 ## Details
